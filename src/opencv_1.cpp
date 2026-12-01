@@ -4,19 +4,19 @@
 #include <algorithm>
 #include <cmath>
 // 利用真实脚踝与倒影脚踝的局部宽度极小值估计地面分界线
-int findAnkleAxis(const cv::Mat &feet_mask)
+int findAnkleAxis(const cv::Mat &feet_mask, int scale)
 {
     int n = feet_mask.rows;
-    if (n < 12) return -1;
+    if (n < 12 * scale) return -1;
     cv::Mat widths(n, 1, CV_32F);
     for (int y = 0; y < n; ++y)
         widths.at<float>(y, 0) = cv::countNonZero(feet_mask.row(y));
 
-    // 平滑宽度曲线，减少像素噪声产生的假极小值
+    // 放大后仍使用 9 点平滑，尝试保留更细的局部极小值
     cv::GaussianBlur(widths, widths, cv::Size(1, 9), 0, 0,
                      cv::BORDER_REPLICATE);
     std::vector<int> minima;
-    for (int y = 4; y < n - 4; ++y)
+    for (int y = 4 * scale; y < n - 4 * scale; ++y)
     {
         float v = widths.at<float>(y, 0);
         if (v <= widths.at<float>(y - 1, 0) &&
@@ -32,7 +32,7 @@ int findAnkleAxis(const cv::Mat &feet_mask)
         {
             int d = j - i;
             int mid = (i + j) / 2;
-            if (d < std::max(12.0, n * 0.22) || d > n * 0.85 ||
+            if (d < std::max(12.0 * scale, n * 0.22) || d > n * 0.85 ||
                 mid < n * 0.25 || mid > n * 0.8)
                 continue;
 
@@ -45,7 +45,7 @@ int findAnkleAxis(const cv::Mat &feet_mask)
                 hi = std::max(hi, widths.at<float>(y, 0));
 
             // 两个脚踝宽度应相近，中间应存在明显变宽的脚掌
-            if (low < 5 || low < 0.5 * lo || hi < 1.35 * lo ||
+            if (low < 5 * scale || low < 0.5 * lo || hi < 1.35 * lo ||
                 lo > 0.42 * feet_mask.cols)
                 continue;
 
@@ -129,9 +129,25 @@ int main()
                     cv::Mat left = feet_mask.colRange(0, mid_x);
                     cv::Mat right = feet_mask.colRange(mid_x, feet_mask.cols);
 
-                    // 左右脚分别寻找镜像轴，互不影响
-                    int left_axis = findAnkleAxis(left);
-                    int right_axis = findAnkleAxis(right);
+                    // 放大原始脚部图像后重新进行 HSV 筛选
+                    const int scale = 4;
+                    cv::Mat enlarged, enlarged_hsv, enlarged_mask;
+                    cv::resize(img(feet), enlarged, cv::Size(),
+                               scale, scale, cv::INTER_CUBIC);
+                    cv::cvtColor(enlarged, enlarged_hsv, cv::COLOR_BGR2HSV);
+                    cv::inRange(enlarged_hsv, cv::Scalar(0, 25, 25),
+                                cv::Scalar(45, 255, 255), enlarged_mask);
+
+                    // 在放大后的图像中独立寻找左右脚的镜像轴
+                    int enlarged_mid = mid_x * scale;
+                    int left_axis = findAnkleAxis(
+                        enlarged_mask.colRange(0, enlarged_mid), scale);
+                    int right_axis = findAnkleAxis(
+                        enlarged_mask.colRange(enlarged_mid, enlarged_mask.cols), scale);
+
+                    // 将切割高度还原到原图坐标，保留 -1 失败标记
+                    if (left_axis >= 0) left_axis /= scale;
+                    if (right_axis >= 0) right_axis /= scale;
 
                     if (left_axis >= 0 && left_axis + 1 < left.rows)
                         left.rowRange(left_axis + 1, left.rows).setTo(0);
