@@ -102,13 +102,26 @@ int main()
                     kernel);
                 int best_y = -1;
                 int max_count = 0;
+
+                //处理脚部
                 cv::Mat black_mask;
                 cv::inRange(
                     feet_v,
                     cv::Scalar(0),
                     cv::Scalar(30),
                     black_mask);
+                cv::Mat kernel_black =
+                    cv::getStructuringElement(
+                        cv::MORPH_RECT, cv::Size(5, 3));
+
+                cv::morphologyEx(
+                    black_mask,
+                    black_mask,
+                    cv::MORPH_CLOSE,
+                    kernel_black);
                 cv::imshow("Black", black_mask);
+
+
                 for (int y = 0; y < negative_gradient.rows; y++)
                 {
                     int count = cv::countNonZero(negative_gradient.row(y));
