@@ -133,28 +133,28 @@ int main()
                     cv::Scalar(0, 0, 255),
                     2);
 
-        //         for (int y = 0; y < negative_gradient.rows; y++)
-        //         {
-        //             int count = cv::countNonZero(negative_gradient.row(y));
+                for (int y = 0; y < negative_gradient.rows; y++)
+                {
+                    int count = cv::countNonZero(negative_gradient.row(y));
 
-        //             if (count > max_count)
-        //             {
-        //                 max_count = count;
-        //                 best_y = y;
-        //             }
-        //         }
-        //         if (best_y >= 0 && max_count > 20)
-        //         {
-        //             int cut_y = feet.y + best_y;
+                    if (count > max_count)
+                    {
+                        max_count = count;
+                        best_y = y;
+                    }
+                }
+                if (best_y >= 0 && max_count > 20)
+                {
+                    int cut_y = feet.y + best_y;
 
-        //             cv::Rect shadow(
-        //                 rect.x,
-        //                 cut_y,
-        //                 rect.width,
-        //                 rect.y + rect.height - cut_y);
+                    cv::Rect shadow(
+                        rect.x,
+                        cut_y,
+                        rect.width,
+                        rect.y + rect.height - cut_y);
 
-        //             mask(shadow).setTo(0);
-        //         }
+                    mask(shadow).setTo(0);
+                }
              }
         }
         cv::findContours(mask, contours,
