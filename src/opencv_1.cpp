@@ -117,7 +117,8 @@ void removeSubtitleByFlow(const cv::Mat &frame, const cv::Mat &previous,
 // 头部和地面交界分块处理，其余区域不变。
 void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
                    int head_h, int head_s, int head_v, int head_percent,
-                   int head_close, int seam_kernel, int seam_v, int floor_strength)
+                   int head_close, int right_h, int right_s, int right_v,
+                   int right_hull, int seam_kernel, int seam_v, int floor_strength)
 {
     std::vector<std::vector<cv::Point>> cs;
     cv::findContours(mask.clone(), cs, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
@@ -146,6 +147,21 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
             cv::inRange(hsv(head), cv::Scalar(0, head_s, head_v),
                         cv::Scalar(head_h, 255, 255), head_mask);
             cv::bitwise_and(head_mask, nearby, head_mask);
+            // 特写镜头中，画面右眼缺少黄色外框，需要独立 HSV 和较大的邻域。
+            bool closeup = rect.width > w * 0.55 && rect.y + rect.height > h * 0.98;
+            int mid = std::max(0, std::min(head.width, rect.x + rect.width / 2 - head.x));
+            if (closeup && mid < head.width)
+            {
+                cv::Mat right_nearby, right_mask;
+                cv::dilate(target.clone(), right_nearby, cv::getStructuringElement(
+                    cv::MORPH_ELLIPSE, cv::Size(61, 61)));
+                cv::inRange(hsv(head), cv::Scalar(0, right_s, right_v),
+                            cv::Scalar(right_h, 255, 255), right_mask);
+                cv::bitwise_and(right_mask, right_nearby, right_mask);
+                cv::Mat right_target = head_mask.colRange(mid, head.width);
+                cv::bitwise_or(right_target, right_mask.colRange(mid, head.width),
+                               right_target);
+            }
             cv::bitwise_or(target, head_mask, target);
             cv::Mat repaired;
             cv::morphologyEx(target.clone(), repaired, cv::MORPH_CLOSE,
@@ -158,6 +174,33 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
                 cv::morphologyEx(repaired, repaired, cv::MORPH_CLOSE,
                     cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(d, d)),
                     cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
+            }
+            // 仅修补特写右眼附近的凸包缺口，不对整个身体做凸包。
+            int eye_bottom = std::min(head.height, rect.y - head.y + rect.height / 4);
+            if (closeup && right_hull > 0 && mid < head.width && eye_bottom > 0)
+            {
+                cv::Mat eye = repaired(cv::Rect(mid, 0, head.width - mid, eye_bottom));
+                std::vector<std::vector<cv::Point>> eye_contours;
+                cv::findContours(eye.clone(), eye_contours, cv::RETR_EXTERNAL,
+                                 cv::CHAIN_APPROX_SIMPLE);
+                if (!eye_contours.empty())
+                {
+                    int eye_best = 0;
+                    for (int i = 1; i < static_cast<int>(eye_contours.size()); ++i)
+                        if (cv::contourArea(eye_contours[i]) >
+                            cv::contourArea(eye_contours[eye_best])) eye_best = i;
+                    std::vector<cv::Point> hull;
+                    cv::convexHull(eye_contours[eye_best], hull);
+                    cv::Mat hull_mask = cv::Mat::zeros(eye.size(), CV_8UC1);
+                    std::vector<std::vector<cv::Point>> hulls{hull};
+                    cv::drawContours(hull_mask, hulls, 0, cv::Scalar(255), cv::FILLED);
+                    int d = right_hull | 1;
+                    cv::Mat local;
+                    cv::dilate(eye.clone(), local, cv::getStructuringElement(
+                        cv::MORPH_ELLIPSE, cv::Size(d, d)));
+                    cv::bitwise_and(hull_mask, local, hull_mask);
+                    cv::bitwise_or(eye, hull_mask, eye);
+                }
             }
             repaired.copyTo(target);
         }
@@ -220,6 +263,7 @@ int main()
     int flow_enabled = 1, flow_static = 8;
     int head_h = 85, head_s = 25, head_v = 10, head_percent = 40;
     int head_close = 9;
+    int right_h = 95, right_s = 12, right_v = 3, right_hull = 25;
     int seam_kernel = 21, seam_v = 100;
     int floor_strength = 30, body_seed = 90, reflection_seed = 95;
     cv::namedWindow("Video", cv::WINDOW_NORMAL);
@@ -242,6 +286,12 @@ int main()
     cv::createTrackbar("Head V min", "Region controls", &head_v, 255);
     cv::createTrackbar("Head height %", "Region controls", &head_percent, 65);
     cv::createTrackbar("Head close", "Region controls", &head_close, 41);
+    cv::namedWindow("Right eye", cv::WINDOW_NORMAL);
+    cv::resizeWindow("Right eye", 420, 180);
+    cv::createTrackbar("Right H max", "Right eye", &right_h, 179);
+    cv::createTrackbar("Right S min", "Right eye", &right_s, 255);
+    cv::createTrackbar("Right V min", "Right eye", &right_v, 255);
+    cv::createTrackbar("Right hull", "Right eye", &right_hull, 61);
     cv::createTrackbar("Seam kernel", "Region controls", &seam_kernel, 61);
     cv::createTrackbar("Seam V max", "Region controls", &seam_v, 255);
 
@@ -298,8 +348,10 @@ int main()
 
         // 分块修补眼睛和地面黑线，继续原来的字幕光流与分水岭。
         repairRegions(img, hsv_img, mask, head_h, head_s, head_v,
-                      head_percent, head_close, seam_kernel, seam_v, floor_strength);
+                      head_percent, head_close, right_h, right_s, right_v,
+                      right_hull, seam_kernel, seam_v, floor_strength);
         cv::imshow("Region controls", mask);
+        cv::imshow("Right eye", mask);
 
         // 与四帧前比较；暂停调参时不更新历史帧。
         if (flow_enabled && history.size() == 4)
@@ -391,5 +443,6 @@ int main()
     cv::destroyWindow("Video");
     cv::destroyWindow("Seeds and boundaries");
     cv::destroyWindow("Region controls");
+    cv::destroyWindow("Right eye");
     return 0;
 }
