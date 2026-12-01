@@ -59,6 +59,27 @@ int findAnkleAxis(const cv::Mat &hsv, const cv::Mat &feet_mask)
     return (y1 + y2) / 2;
 }
 
+// 对照算法：仅使用 V 通道的绝对亮度阈值，寻找脚底暗边
+int sole_v_threshold = 100;
+
+int findSoleByV(const cv::Mat &hsv, const cv::Mat &feet_mask)
+{
+    cv::Mat v;
+    cv::extractChannel(hsv, v, 2);
+    bool seen_bright = false;
+    for (int y = feet_mask.rows / 3; y < feet_mask.rows; ++y)
+    {
+        cv::Mat row_mask = feet_mask.row(y);
+        if (cv::countNonZero(row_mask) < 5) continue;
+        double brightness = cv::mean(v.row(y), row_mask)[0];
+        if (brightness > sole_v_threshold)
+            seen_bright = true;
+        else if (seen_bright)
+            return y;  // 第一个由亮到暗的阈值位置
+    }
+    return -1;
+}
+
 int main()
 {
     // 创建
@@ -83,6 +104,10 @@ int main()
         return -1;
     }
 
+    cv::namedWindow("V sole", cv::WINDOW_NORMAL);
+    cv::createTrackbar("V threshold", "V sole", nullptr, 255);
+    cv::setTrackbarPos("V threshold", "V sole", sole_v_threshold);
+
     // 转化
     while (cap.read(img))
     {
@@ -99,6 +124,11 @@ int main()
             contours,
             cv::RETR_EXTERNAL,
             cv::CHAIN_APPROX_SIMPLE);
+
+        // 两个算法使用同一份原始前景，互不影响
+        cv::Mat v_mask = mask.clone();
+        cv::Mat v_img = img.clone();
+        sole_v_threshold = cv::getTrackbarPos("V threshold", "V sole");
 
         for (int i = 0; i < contours.size(); i++)
         {
@@ -123,6 +153,17 @@ int main()
                         feet_hsv.colRange(0, mid_x), left);
                     int right_axis = findAnkleAxis(
                         feet_hsv.colRange(mid_x, feet_hsv.cols), right);
+
+                    // V 通道对照组：独立裁剪左右脚底以下的倒影
+                    cv::Mat v_feet = v_mask(feet);
+                    cv::Mat v_left = v_feet.colRange(0, mid_x);
+                    cv::Mat v_right = v_feet.colRange(mid_x, v_feet.cols);
+                    int vl = findSoleByV(feet_hsv.colRange(0, mid_x), v_left);
+                    int vr = findSoleByV(feet_hsv.colRange(mid_x, feet_hsv.cols), v_right);
+                    if (vl >= 0 && vl + 1 < v_left.rows)
+                        v_left.rowRange(vl + 1, v_left.rows).setTo(0);
+                    if (vr >= 0 && vr + 1 < v_right.rows)
+                        v_right.rowRange(vr + 1, v_right.rows).setTo(0);
 
                     if (left_axis >= 0 && left_axis + 1 < left.rows)
                         left.rowRange(left_axis + 1, left.rows).setTo(0);
@@ -159,12 +200,34 @@ int main()
             }
         }
 
+        // 独立绘制 V 通道对照轮廓
+        std::vector<std::vector<cv::Point>> v_contours;
+        cv::findContours(v_mask, v_contours, cv::RETR_EXTERNAL,
+                         cv::CHAIN_APPROX_SIMPLE);
+        bool v_drawn = false;
+        for (int i = 0; i < v_contours.size(); ++i)
+        {
+            if (cv::contourArea(v_contours[i]) > 100000)
+            {
+                cv::drawContours(v_img, v_contours, i, cv::Scalar(0, 0, 255), 2);
+                v_drawn = true;
+            }
+        }
+        if (!v_drawn)
+        {
+            for (int i = 0; i < contours.size(); ++i)
+                if (cv::contourArea(contours[i]) > 100000)
+                    cv::drawContours(v_img, contours, i, cv::Scalar(0, 0, 255), 2);
+        }
+
         // 显示视频
         cv::imshow("Video", img);
+        cv::imshow("V sole", v_img);
         if (cv::waitKey(16.66) == 'q')
             break;
     }
     cap.release();
     cv::destroyWindow("Video");
+    cv::destroyWindow("V sole");
     return 0;
 }
