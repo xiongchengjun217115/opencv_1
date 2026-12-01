@@ -1,6 +1,76 @@
 #include <opencv2/opencv.hpp>
 #include <iostream>
 #include <vector>
+#include <algorithm>
+#include <cmath>
+// 利用真实脚踝与倒影脚踝的局部宽度极小值估计地面分界线
+int findAnkleAxis(const cv::Mat &feet_mask)
+{
+    int n = feet_mask.rows;
+    if (n < 12) return -1;
+    cv::Mat widths(n, 1, CV_32F);
+    for (int y = 0; y < n; ++y)
+        widths.at<float>(y, 0) = cv::countNonZero(feet_mask.row(y));
+
+    // 平滑宽度曲线，减少像素噪声产生的假极小值
+    cv::GaussianBlur(widths, widths, cv::Size(1, 9), 0, 0,
+                     cv::BORDER_REPLICATE);
+    std::vector<int> minima;
+    for (int y = 4; y < n - 4; ++y)
+    {
+        float v = widths.at<float>(y, 0);
+        if (v <= widths.at<float>(y - 1, 0) &&
+            v < widths.at<float>(y + 1, 0))
+            minima.push_back(y);
+    }
+
+    int best_y = -1;
+    double best_score = -1;
+    for (int i : minima)
+    {
+        for (int j : minima)
+        {
+            int d = j - i;
+            int mid = (i + j) / 2;
+            if (d < std::max(12.0, n * 0.22) || d > n * 0.85 ||
+                mid < n * 0.25 || mid > n * 0.8)
+                continue;
+
+            float a = widths.at<float>(i, 0);
+            float b = widths.at<float>(j, 0);
+            float lo = std::max(a, b);
+            float low = std::min(a, b);
+            float hi = lo;
+            for (int y = i; y <= j; ++y)
+                hi = std::max(hi, widths.at<float>(y, 0));
+
+            // 两个脚踝宽度应相近，中间应存在明显变宽的脚掌
+            if (low < 5 || low < 0.5 * lo || hi < 1.35 * lo ||
+                lo > 0.42 * feet_mask.cols)
+                continue;
+
+            double diff = 0, total = 0;
+            for (int k = 0; k < mid - i; ++k)
+            {
+                float left = widths.at<float>(i + k, 0);
+                float right = widths.at<float>(j - k, 0);
+                diff += std::abs(left - right);
+                total += std::max(left, right);
+            }
+            double symmetry = 1.0 - diff / std::max(1.0, total);
+            if (symmetry < 0.65) continue;
+
+            double score = symmetry * (hi - lo) * d;
+            if (score > best_score)
+            {
+                best_score = score;
+                best_y = mid;
+            }
+        }
+    }
+    return best_y;
+}
+
 int main()
 {
     // 创建
@@ -47,38 +117,55 @@ int main()
             if (cv::contourArea(contours[i]) > 100000)
             {
                 cv::Rect rect = cv::boundingRect(contours[i]);
-                // 只修改主体底部 15% 的掩码
-                int feet_top = rect.y + static_cast<int>(rect.height * 0.85);
-                cv::Rect feet(rect.x, feet_top, rect.width,
-                              rect.y + rect.height - feet_top);
-
-                cv::Mat v;
-                cv::extractChannel(hsv_img, v, 2);
-                cv::Mat feet_v = v(feet);
-
-                // 提取脚底的低明度边界
-                cv::Mat black_mask;
-                cv::inRange(feet_v, cv::Scalar(0), cv::Scalar(30), black_mask);
-                cv::Mat kernel_black = cv::getStructuringElement(
-                    cv::MORPH_RECT, cv::Size(9, 3));
-                cv::morphologyEx(black_mask, black_mask,
-                                 cv::MORPH_CLOSE, kernel_black);
-                cv::imshow("Black", black_mask);
-
-                // 每列独立寻找脚底边界，只清除边界下方的像素
-                cv::Mat feet_mask = mask(feet);
-                for (int x = 0; x < black_mask.cols; ++x)
+                // true: 脚踝镜像法；false: 上一版逐列黑线切割
+                const bool use_ankle_symmetry = true;
+                if (use_ankle_symmetry)
                 {
-                    for (int y = 0; y < black_mask.rows; ++y)
+                    // 搜索范围扩展到底部 25%，以包含真实与倒影脚踝
+                    int top = rect.y + static_cast<int>(rect.height * 0.75);
+                    cv::Rect feet(rect.x, top, rect.width,
+                                  rect.y + rect.height - top);
+                    cv::Mat feet_mask = mask(feet);
+                    int axis = findAnkleAxis(feet_mask);
+                    // 未找到可信的镜像结构时，不切割
+                    if (axis >= 0 && axis + 1 < feet_mask.rows)
+                        feet_mask.rowRange(axis + 1, feet_mask.rows).setTo(0);
+                }
+                else
+                {
+                    // 只修改主体底部 15% 的掩码
+                    int feet_top = rect.y + static_cast<int>(rect.height * 0.85);
+                    cv::Rect feet(rect.x, feet_top, rect.width,
+                                  rect.y + rect.height - feet_top);
+    
+                    cv::Mat v;
+                    cv::extractChannel(hsv_img, v, 2);
+                    cv::Mat feet_v = v(feet);
+    
+                    // 提取脚底的低明度边界
+                    cv::Mat black_mask;
+                    cv::inRange(feet_v, cv::Scalar(0), cv::Scalar(30), black_mask);
+                    cv::Mat kernel_black = cv::getStructuringElement(
+                        cv::MORPH_RECT, cv::Size(9, 3));
+                    cv::morphologyEx(black_mask, black_mask,
+                                     cv::MORPH_CLOSE, kernel_black);
+                    cv::imshow("Black", black_mask);
+    
+                    // 每列独立寻找脚底边界，只清除边界下方的像素
+                    cv::Mat feet_mask = mask(feet);
+                    for (int x = 0; x < black_mask.cols; ++x)
                     {
-                        if (black_mask.at<uchar>(y, x) != 0)
+                        for (int y = 0; y < black_mask.rows; ++y)
                         {
-                            // 保留边界所在行；没有白点的列不切割
-                            if (y + 1 < feet_mask.rows)
+                            if (black_mask.at<uchar>(y, x) != 0)
                             {
-                                feet_mask.col(x).rowRange(y + 1, feet_mask.rows).setTo(0);
+                                // 保留边界所在行；没有白点的列不切割
+                                if (y + 1 < feet_mask.rows)
+                                {
+                                    feet_mask.col(x).rowRange(y + 1, feet_mask.rows).setTo(0);
+                                }
+                                break;
                             }
-                            break;
                         }
                     }
                 }
