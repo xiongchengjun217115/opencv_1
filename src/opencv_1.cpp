@@ -1,74 +1,41 @@
 #include <opencv2/opencv.hpp>
 #include <iostream>
 #include <vector>
-#include <algorithm>
-#include <cmath>
-// 利用真实脚踝与倒影脚踝的局部宽度极小值估计地面分界线
-int findAnkleAxis(const cv::Mat &feet_mask, int scale)
+// 分别寻找真实脚踝和倒影脚踝的局部最小宽度
+int findAnkleAxis(const cv::Mat &feet_mask)
 {
     int n = feet_mask.rows;
-    if (n < 12 * scale) return -1;
-    cv::Mat widths(n, 1, CV_32F);
+    if (n < 4) return -1;
+
+    std::vector<int> widths(n);
     for (int y = 0; y < n; ++y)
-        widths.at<float>(y, 0) = cv::countNonZero(feet_mask.row(y));
+        widths[y] = cv::countNonZero(feet_mask.row(y));
 
-    // 放大后仍使用 9 点平滑，尝试保留更细的局部极小值
-    cv::GaussianBlur(widths, widths, cv::Size(1, 9), 0, 0,
-                     cv::BORDER_REPLICATE);
-    std::vector<int> minima;
-    for (int y = 4 * scale; y < n - 4 * scale; ++y)
+    int middle = n / 2;
+    int y1 = -1, y2 = -1;
+    for (int y = 1; y < n - 1; ++y)
     {
-        float v = widths.at<float>(y, 0);
-        if (v <= widths.at<float>(y - 1, 0) &&
-            v < widths.at<float>(y + 1, 0))
-            minima.push_back(y);
-    }
+        // 排除背景和非极小值，允许平坦的极小值
+        if (widths[y] == 0 || widths[y] > widths[y - 1] ||
+            widths[y] > widths[y + 1] ||
+            (widths[y] == widths[y - 1] && widths[y] == widths[y + 1]))
+            continue;
 
-    int best_y = -1;
-    double best_score = -1;
-    for (int i : minima)
-    {
-        for (int j : minima)
+        // 上半区找真实脚踝，下半区找倒影脚踝
+        if (y < middle)
         {
-            int d = j - i;
-            int mid = (i + j) / 2;
-            if (d < std::max(12.0 * scale, n * 0.22) || d > n * 0.85 ||
-                mid < n * 0.25 || mid > n * 0.8)
-                continue;
-
-            float a = widths.at<float>(i, 0);
-            float b = widths.at<float>(j, 0);
-            float lo = std::max(a, b);
-            float low = std::min(a, b);
-            float hi = lo;
-            for (int y = i; y <= j; ++y)
-                hi = std::max(hi, widths.at<float>(y, 0));
-
-            // 两个脚踝宽度应相近，中间应存在明显变宽的脚掌
-            if (low < 5 * scale || low < 0.5 * lo || hi < 1.35 * lo ||
-                lo > 0.42 * feet_mask.cols)
-                continue;
-
-            double diff = 0, total = 0;
-            for (int k = 0; k < mid - i; ++k)
-            {
-                float left = widths.at<float>(i + k, 0);
-                float right = widths.at<float>(j - k, 0);
-                diff += std::abs(left - right);
-                total += std::max(left, right);
-            }
-            double symmetry = 1.0 - diff / std::max(1.0, total);
-            if (symmetry < 0.65) continue;
-
-            double score = symmetry * (hi - lo) * d;
-            if (score > best_score)
-            {
-                best_score = score;
-                best_y = mid;
-            }
+            if (y1 == -1 || widths[y] < widths[y1])
+                y1 = y;
+        }
+        else
+        {
+            if (y2 == -1 || widths[y] < widths[y2])
+                y2 = y;
         }
     }
-    return best_y;
+
+    if (y1 == -1 || y2 == -1) return -1;
+    return (y1 + y2) / 2;
 }
 
 int main()
@@ -141,9 +108,9 @@ int main()
                     // 在放大后的图像中独立寻找左右脚的镜像轴
                     int enlarged_mid = mid_x * scale;
                     int left_axis = findAnkleAxis(
-                        enlarged_mask.colRange(0, enlarged_mid), scale);
+                        enlarged_mask.colRange(0, enlarged_mid));
                     int right_axis = findAnkleAxis(
-                        enlarged_mask.colRange(enlarged_mid, enlarged_mask.cols), scale);
+                        enlarged_mask.colRange(enlarged_mid, enlarged_mask.cols));
 
                     // 将切割高度还原到原图坐标，保留 -1 失败标记
                     if (left_axis >= 0) left_axis /= scale;
