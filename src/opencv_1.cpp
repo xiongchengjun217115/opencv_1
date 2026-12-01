@@ -1,42 +1,7 @@
 #include <opencv2/opencv.hpp>
-#include <algorithm>
 #include <iostream>
 #include <vector>
-
-// 与实际测试的 Python 版保持一致：HSV + 形态学 + Sobel + 分水岭。
-cv::Mat kernel(int w, int h)
-{
-    return cv::getStructuringElement(cv::MORPH_RECT, cv::Size(w, h));
-}
-
-cv::Mat largest(const cv::Mat &mask)
-{
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(mask.clone(), contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    cv::Mat out = cv::Mat::zeros(mask.size(), CV_8UC1);
-    if (contours.empty()) return out;
-    int best = 0;
-    for (int i = 1; i < static_cast<int>(contours.size()); ++i)
-        if (cv::contourArea(contours[i]) > cv::contourArea(contours[best])) best = i;
-    if (cv::contourArea(contours[best]) > mask.total() * 0.01)
-        cv::drawContours(out, contours, best, cv::Scalar(255), cv::FILLED);
-    return out;
-}
-
-cv::Mat outline(const cv::Mat &frame, const cv::Mat &mask)
-{
-    cv::Mat out = frame.clone();
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(mask.clone(), contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    if (!contours.empty())
-    {
-        int best = 0;
-        for (int i = 1; i < static_cast<int>(contours.size()); ++i)
-            if (cv::contourArea(contours[i]) > cv::contourArea(contours[best])) best = i;
-        cv::drawContours(out, contours, best, cv::Scalar(0, 0, 255), 2);
-    }
-    return out;
-}
+#include <algorithm>
 
 // 图像左右侧的纵向 Sobel 响应，按行取平均。
 cv::Mat profile(const cv::Mat &strip)
@@ -48,25 +13,14 @@ cv::Mat profile(const cv::Mat &strip)
     return rows;
 }
 
-void process(const cv::Mat &frame, cv::Mat &result, cv::Mat &debug,
-             int s_min, int v_min, int close_radius, int floor_strength,
-             int body_seed, int reflection_seed)
+// 只负责剔除倒影：输入原图、HSV 和主体掩码，原地修改 mask。
+// 主程序仍按原来的 HSV -> 轮廓 -> 去影 -> 轮廓流程处理。
+void removeShadow(const cv::Mat &frame, const cv::Mat &hsv,
+                  cv::Mat &mask, const cv::Rect &rect, cv::Mat &debug,
+                  int floor_strength, int body_seed, int reflection_seed)
 {
     int h = frame.rows, w = frame.cols;
-    cv::Mat hsv, mask;
-    cv::cvtColor(frame, hsv, cv::COLOR_BGR2HSV);
-    cv::inRange(hsv, cv::Scalar(0, s_min, v_min), cv::Scalar(45, 255, 255), mask);
-    cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel(3, 3));
-    if (close_radius)
-    {
-        int d = 2 * close_radius + 1;
-        cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel(d, d));
-    }
-    mask = largest(mask);
-    cv::Mat body = mask.clone();
-    debug = frame.clone();
-    result = outline(frame, body);
-    if (!cv::countNonZero(mask) || h < 20 || w < 10) return;
+    if (h < 20 || w < 10 || !cv::countNonZero(mask)) return;
 
     // 全身镜头有地面横线；特写镜头不需要分割脚部。
     cv::Mat gray;
@@ -79,7 +33,6 @@ void process(const cv::Mat &frame, cv::Mat &result, cv::Mat &debug,
     cv::Point peak_pos;
     cv::minMaxLoc(strength.rowRange(lo, hi), nullptr, &peak, nullptr, &peak_pos);
     int seam = lo + peak_pos.y;
-    cv::Rect rect = cv::boundingRect(mask);
     int real_end = h * body_seed / 100;
     int refl_start = h * reflection_seed / 100;
     bool wide = peak >= floor_strength && rect.y + rect.height > real_end && seam < real_end;
@@ -113,61 +66,139 @@ void process(const cv::Mat &frame, cv::Mat &result, cv::Mat &debug,
     cv::GaussianBlur(features, features, cv::Size(3, 3), 0);
     cv::watershed(features, markers);
 
-    body.rowRange(real_end, h).setTo(0, markers.rowRange(a, markers.rows) != 2);
-    body = largest(body);
-    if (!cv::countNonZero(body)) body = mask.clone();
     cv::Mat boundaries;
     cv::bitwise_and(markers == -1, roi, boundaries);
+    mask.rowRange(real_end, h).setTo(0, markers.rowRange(a, markers.rows) != 2);
     dbg.setTo(cv::Scalar(0, 0, 255), boundaries);
-    result = outline(frame, body);
 }
 
-void trackbar(const char *name, const char *window, int value, int maximum)
+int main()
 {
-    cv::createTrackbar(name, window, nullptr, maximum);
-    cv::setTrackbarPos(name, window, value);
-}
+    // 创建
+    cv::Mat img = cv::imread("./docs/naiwa1.png");
+    cv::Mat gray_img;
+    cv::Mat hsv_img;
+    cv::Mat edges;
+    cv::Mat mask;
+    std::vector<std::vector<cv::Point>> contours;
 
-int main(int argc, char **argv)
-{
-    cv::setNumThreads(2);
-    cv::VideoCapture cap(argc > 1 ? argv[1] : "./docs/homework.mp4");
-    cv::Mat frame;
-    if (!cap.isOpened() || !cap.read(frame))
+    if (img.empty())
     {
-        std::cerr << "Failed to open video" << std::endl;
-        return 1;
+        std::cout << "Failed to load image" << std::endl;
+        return -1;
     }
 
-    const char *win = "Watershed result";
-    const char *debug_win = "Seeds and boundaries";
-    cv::namedWindow(win, cv::WINDOW_NORMAL);
-    cv::namedWindow(debug_win, cv::WINDOW_NORMAL);
-    cv::resizeWindow(win, 700, 650);
-    cv::resizeWindow(debug_win, 600, 600);
-    cv::moveWindow(win, 0, 40);
-    cv::moveWindow(debug_win, 710, 40);
-    trackbar("S min", win, 25, 255);
-    trackbar("V min", win, 20, 255);
-    trackbar("Close radius", win, 2, 8);
-    trackbar("Floor strength", win, 30, 100);
-    trackbar("Body seed %", win, 90, 99);
-    trackbar("Reflection seed %", win, 95, 99);
+    // 创建视频
+    cv::VideoCapture cap("./docs/homework.mp4");
+    if (!cap.isOpened())
+    {
+        std::cout << "Failed to open video" << std::endl;
+        return -1;
+    }
 
+    // 调参：仅保留分水岭版的参数。
+    int smin = 25, vmin = 20, close_radius = 2;
+    int floor_strength = 30, body_seed = 90, reflection_seed = 95;
+    cv::namedWindow("Video", cv::WINDOW_NORMAL);
+    cv::namedWindow("Seeds and boundaries", cv::WINDOW_NORMAL);
+    cv::resizeWindow("Video", 700, 650);
+    cv::resizeWindow("Seeds and boundaries", 600, 600);
+    cv::createTrackbar("S min", "Video", &smin, 255);
+    cv::createTrackbar("V min", "Video", &vmin, 255);
+    cv::createTrackbar("Close radius", "Video", &close_radius, 8);
+    cv::createTrackbar("Floor strength", "Video", &floor_strength, 100);
+    cv::createTrackbar("Body seed %", "Video", &body_seed, 99);
+    cv::createTrackbar("Reflection seed %", "Video", &reflection_seed, 99);
+
+    // Space 暂停/继续，暂停期间也重新计算当前帧。
+    cv::Mat frame;
     bool paused = false;
+    if (!cap.read(frame)) return -1;
+
+    // 转化
     while (true)
     {
-        int s = cv::getTrackbarPos("S min", win);
-        int v = cv::getTrackbarPos("V min", win);
-        int r = cv::getTrackbarPos("Close radius", win);
-        int floor = cv::getTrackbarPos("Floor strength", win);
-        int body = std::max(81, std::min(97, cv::getTrackbarPos("Body seed %", win)));
-        int refl = std::max(body + 1, cv::getTrackbarPos("Reflection seed %", win));
-        cv::Mat result, debug;
-        process(frame, result, debug, s, v, r, floor, body, refl);
-        cv::imshow(win, result);
-        cv::imshow(debug_win, debug);
-        int key = cv::waitKey(15) & 255;
+        img = frame.clone();
+        cv::cvtColor(img, hsv_img, cv::COLOR_BGR2HSV);
+        cv::inRange(
+            hsv_img,
+            cv::Scalar(0, smin, vmin),
+            cv::Scalar(45, 255, 255),
+            mask);
+
+        // 使用 Python 版的开闭运算，连接主体并过滤小噪点。
+        cv::Mat kernel = cv::getStructuringElement(
+            cv::MORPH_RECT, cv::Size(3, 3));
+        cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel);
+        if (close_radius > 0)
+        {
+            int d = 2 * close_radius + 1;
+            kernel = cv::getStructuringElement(
+                cv::MORPH_RECT, cv::Size(d, d));
+            cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
+        }
+
+        // 轮廓：只保留最大外轮廓，与 Python 测试版一致。
+        cv::findContours(
+            mask,
+            contours,
+            cv::RETR_EXTERNAL,
+            cv::CHAIN_APPROX_SIMPLE);
+
+        int best = -1;
+        double max_area = mask.total() * 0.01;
+        for (int i = 0; i < static_cast<int>(contours.size()); i++)
+        {
+            double area = cv::contourArea(contours[i]);
+            if (area > max_area)
+            {
+                max_area = area;
+                best = i;
+            }
+        }
+
+        cv::Mat debug = img.clone();
+        mask.setTo(0);
+        if (best >= 0)
+        {
+            cv::drawContours(mask, contours, best, cv::Scalar(255), cv::FILLED);
+            cv::Rect rect = cv::boundingRect(contours[best]);
+
+            // 原来的脚踝/V 通道/黑边检测都换成这一处调用。
+            int body = std::max(81, std::min(97, body_seed));
+            int reflection = std::max(body + 1, reflection_seed);
+            removeShadow(img, hsv_img, mask, rect, debug,
+                         floor_strength, body, reflection);
+        }
+
+        // 保留切割前的 contours，单独提取切割后的轮廓。
+        std::vector<std::vector<cv::Point>> final_contours;
+        cv::findContours(mask, final_contours,
+                         cv::RETR_EXTERNAL,
+                         cv::CHAIN_APPROX_SIMPLE);
+
+        int final_best = -1;
+        double final_area = mask.total() * 0.01;
+        for (int i = 0; i < static_cast<int>(final_contours.size()); i++)
+        {
+            double area = cv::contourArea(final_contours[i]);
+            if (area > final_area)
+            {
+                final_area = area;
+                final_best = i;
+            }
+        }
+        if (final_best >= 0)
+            cv::drawContours(img, final_contours, final_best,
+                             cv::Scalar(0, 0, 255), 2);
+        else if (best >= 0)
+            cv::drawContours(img, contours, best,
+                             cv::Scalar(0, 0, 255), 2);
+
+        // 显示视频
+        cv::imshow("Video", img);
+        cv::imshow("Seeds and boundaries", debug);
+        int key = cv::waitKey(16);
         if (key == 'q' || key == 27) break;
         if (key == ' ') paused = !paused;
         if (key == 'r')
@@ -175,16 +206,15 @@ int main(int argc, char **argv)
             cap.set(cv::CAP_PROP_POS_FRAMES, 0);
             if (!cap.read(frame)) break;
         }
-        else if (!paused || key == 'n')
+        else if ((!paused || key == 'n') && !cap.read(frame))
         {
-            if (!cap.read(frame))
-            {
-                cap.set(cv::CAP_PROP_POS_FRAMES, 0);
-                if (!cap.read(frame)) break;
-            }
+            // 循环播放，避免调参时视频播完直接退出。
+            cap.set(cv::CAP_PROP_POS_FRAMES, 0);
+            if (!cap.read(frame)) break;
         }
     }
     cap.release();
-    cv::destroyAllWindows();
+    cv::destroyWindow("Video");
+    cv::destroyWindow("Seeds and boundaries");
     return 0;
 }
