@@ -117,7 +117,7 @@ void removeSubtitleByFlow(const cv::Mat &frame, const cv::Mat &previous,
 // 头部和地面交界分块处理，其余区域不变。
 void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
                    int head_h, int head_s, int head_v, int head_percent,
-                   int seam_kernel, int seam_v, int floor_strength)
+                   int head_open, int seam_kernel, int seam_v, int floor_strength)
 {
     std::vector<std::vector<cv::Point>> cs;
     cv::findContours(mask.clone(), cs, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
@@ -150,6 +150,15 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
             cv::Mat repaired;
             cv::morphologyEx(target.clone(), repaired, cv::MORPH_CLOSE,
                 cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7)));
+            // 头部局部开运算：削去眼睛附近的细小凸起，保留圆滑外形。
+            // 0 关闭，其他值转换为奇数核尺寸。
+            if (head_open > 0)
+            {
+                int d = head_open | 1;
+                cv::morphologyEx(repaired, repaired, cv::MORPH_OPEN,
+                    cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(d, d)),
+                    cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
+            }
             repaired.copyTo(target);
         }
     }
@@ -210,6 +219,7 @@ int main()
     int subtitle_s = 75; // 0 关闭字幕区域的独立处理
     int flow_enabled = 1, flow_static = 8;
     int head_h = 85, head_s = 25, head_v = 10, head_percent = 40;
+    int head_open = 9;
     int seam_kernel = 21, seam_v = 100;
     int floor_strength = 30, body_seed = 90, reflection_seed = 95;
     cv::namedWindow("Video", cv::WINDOW_NORMAL);
@@ -231,6 +241,7 @@ int main()
     cv::createTrackbar("Head S min", "Region controls", &head_s, 255);
     cv::createTrackbar("Head V min", "Region controls", &head_v, 255);
     cv::createTrackbar("Head height %", "Region controls", &head_percent, 65);
+    cv::createTrackbar("Head open", "Region controls", &head_open, 41);
     cv::createTrackbar("Seam kernel", "Region controls", &seam_kernel, 61);
     cv::createTrackbar("Seam V max", "Region controls", &seam_v, 255);
 
@@ -287,7 +298,7 @@ int main()
 
         // 分块修补眼睛和地面黑线，继续原来的字幕光流与分水岭。
         repairRegions(img, hsv_img, mask, head_h, head_s, head_v,
-                      head_percent, seam_kernel, seam_v, floor_strength);
+                      head_percent, head_open, seam_kernel, seam_v, floor_strength);
         cv::imshow("Region controls", mask);
 
         // 与四帧前比较；暂停调参时不更新历史帧。
