@@ -117,69 +117,26 @@ int main()
             if (cv::contourArea(contours[i]) > 100000)
             {
                 cv::Rect rect = cv::boundingRect(contours[i]);
-                // true: 脚踝镜像法；false: 上一版逐列黑线切割
-                const bool use_ankle_symmetry = true;
-                if (use_ankle_symmetry)
+                // 搜索范围扩展到底部 25%，以包含真实与倒影脚踝
+                int top = rect.y + static_cast<int>(rect.height * 0.75);
+                cv::Rect feet(rect.x, top, rect.width,
+                              rect.y + rect.height - top);
+                cv::Mat feet_mask = mask(feet);
+                // 暂时以外接矩形中心线分开左右脚
+                int mid_x = feet_mask.cols / 2;
+                if (mid_x > 0 && mid_x < feet_mask.cols)
                 {
-                    // 搜索范围扩展到底部 25%，以包含真实与倒影脚踝
-                    int top = rect.y + static_cast<int>(rect.height * 0.75);
-                    cv::Rect feet(rect.x, top, rect.width,
-                                  rect.y + rect.height - top);
-                    cv::Mat feet_mask = mask(feet);
-                    // 暂时以外接矩形中心线分开左右脚
-                    int mid_x = feet_mask.cols / 2;
-                    if (mid_x > 0 && mid_x < feet_mask.cols)
-                    {
-                        cv::Mat left = feet_mask.colRange(0, mid_x);
-                        cv::Mat right = feet_mask.colRange(mid_x, feet_mask.cols);
+                    cv::Mat left = feet_mask.colRange(0, mid_x);
+                    cv::Mat right = feet_mask.colRange(mid_x, feet_mask.cols);
 
-                        // 左右脚分别寻找镜像轴，互不影响
-                        int left_axis = findAnkleAxis(left);
-                        int right_axis = findAnkleAxis(right);
+                    // 左右脚分别寻找镜像轴，互不影响
+                    int left_axis = findAnkleAxis(left);
+                    int right_axis = findAnkleAxis(right);
 
-                        if (left_axis >= 0 && left_axis + 1 < left.rows)
-                            left.rowRange(left_axis + 1, left.rows).setTo(0);
-                        if (right_axis >= 0 && right_axis + 1 < right.rows)
-                            right.rowRange(right_axis + 1, right.rows).setTo(0);
-                    }
-                }
-                else
-                {
-                    // 只修改主体底部 15% 的掩码
-                    int feet_top = rect.y + static_cast<int>(rect.height * 0.85);
-                    cv::Rect feet(rect.x, feet_top, rect.width,
-                                  rect.y + rect.height - feet_top);
-    
-                    cv::Mat v;
-                    cv::extractChannel(hsv_img, v, 2);
-                    cv::Mat feet_v = v(feet);
-    
-                    // 提取脚底的低明度边界
-                    cv::Mat black_mask;
-                    cv::inRange(feet_v, cv::Scalar(0), cv::Scalar(30), black_mask);
-                    cv::Mat kernel_black = cv::getStructuringElement(
-                        cv::MORPH_RECT, cv::Size(9, 3));
-                    cv::morphologyEx(black_mask, black_mask,
-                                     cv::MORPH_CLOSE, kernel_black);
-                    cv::imshow("Black", black_mask);
-    
-                    // 每列独立寻找脚底边界，只清除边界下方的像素
-                    cv::Mat feet_mask = mask(feet);
-                    for (int x = 0; x < black_mask.cols; ++x)
-                    {
-                        for (int y = 0; y < black_mask.rows; ++y)
-                        {
-                            if (black_mask.at<uchar>(y, x) != 0)
-                            {
-                                // 保留边界所在行；没有白点的列不切割
-                                if (y + 1 < feet_mask.rows)
-                                {
-                                    feet_mask.col(x).rowRange(y + 1, feet_mask.rows).setTo(0);
-                                }
-                                break;
-                            }
-                        }
-                    }
+                    if (left_axis >= 0 && left_axis + 1 < left.rows)
+                        left.rowRange(left_axis + 1, left.rows).setTo(0);
+                    if (right_axis >= 0 && right_axis + 1 < right.rows)
+                        right.rowRange(right_axis + 1, right.rows).setTo(0);
                 }
             }
         }
