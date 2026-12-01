@@ -47,66 +47,42 @@ int main()
             if (cv::contourArea(contours[i]) > 100000)
             {
                 cv::Rect rect = cv::boundingRect(contours[i]);
-                cv::Rect feet(
-                    rect.x,
-                    rect.y + rect.height * 0.85,
-                    rect.width,
-                    rect.height * 0.15);
+                // 只修改主体底部 15% 的掩码
+                int feet_top = rect.y + static_cast<int>(rect.height * 0.85);
+                cv::Rect feet(rect.x, feet_top, rect.width,
+                              rect.y + rect.height - feet_top);
+
                 cv::Mat v;
                 cv::extractChannel(hsv_img, v, 2);
                 cv::Mat feet_v = v(feet);
-                cv::Mat gradient;
-                cv::Sobel(feet_v, gradient, CV_32F, 0, 1, 3);
-                cv::Mat gradient_show;
-                cv::convertScaleAbs(gradient, gradient_show);
-                // cv::imshow("Gradient", gradient_show);
-                cv::Mat negative_gradient;
-                cv::inRange(
-                    gradient,
-                    cv::Scalar(-10000),
-                    cv::Scalar(-50),
-                    negative_gradient);
-                cv::Mat kernel = cv::getStructuringElement(
-                    cv::MORPH_RECT, cv::Size(3, 1));
-                cv::morphologyEx(
-                    negative_gradient,
-                    negative_gradient,
-                    cv::MORPH_OPEN,
-                    kernel);
-                int best_y = -1;
-                int max_count = 0;
 
-                // 处理脚部
+                // 提取脚底的低明度边界
                 cv::Mat black_mask;
-                cv::inRange(
-                    feet_v,
-                    cv::Scalar(0),
-                    cv::Scalar(30),
-                    black_mask);
-                cv::Mat kernel_black =
-                    cv::getStructuringElement(
-                        cv::MORPH_RECT, cv::Size(9, 3));
-
-                cv::morphologyEx(
-                    black_mask,
-                    black_mask,
-                    cv::MORPH_CLOSE,
-                    kernel_black);
+                cv::inRange(feet_v, cv::Scalar(0), cv::Scalar(30), black_mask);
+                cv::Mat kernel_black = cv::getStructuringElement(
+                    cv::MORPH_RECT, cv::Size(9, 3));
+                cv::morphologyEx(black_mask, black_mask,
+                                 cv::MORPH_CLOSE, kernel_black);
                 cv::imshow("Black", black_mask);
-                std::vector<std::vector<cv::Point>> foot_contours;
-                cv::findContours(
-                    black_mask,
-                    foot_contours,
-                    cv::RETR_EXTERNAL,
-                    cv::CHAIN_APPROX_SIMPLE);
-                cv::drawContours(
-                    img(feet),
-                    foot_contours,
-                    -1,
-                    cv::Scalar(0, 0, 255),
-                    2);
 
-             }
+                // 每列独立寻找脚底边界，只清除边界下方的像素
+                cv::Mat feet_mask = mask(feet);
+                for (int x = 0; x < black_mask.cols; ++x)
+                {
+                    for (int y = 0; y < black_mask.rows; ++y)
+                    {
+                        if (black_mask.at<uchar>(y, x) != 0)
+                        {
+                            // 保留边界所在行；没有白点的列不切割
+                            if (y + 1 < feet_mask.rows)
+                            {
+                                feet_mask.col(x).rowRange(y + 1, feet_mask.rows).setTo(0);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
         }
         cv::findContours(mask, contours,
                          cv::RETR_EXTERNAL,
