@@ -2,6 +2,7 @@
 #include <iostream>
 #include <vector>
 #include <algorithm>
+#include <deque>
 
 // 图像左右侧的纵向 Sobel 响应，按行取平均。
 cv::Mat profile(const cv::Mat &strip)
@@ -72,6 +73,47 @@ void removeShadow(const cv::Mat &frame, const cv::Mat &hsv,
     dbg.setTo(cv::Scalar(0, 0, 255), boundaries);
 }
 
+// 光流只辅助判断字幕区域的细小凸起，不删除整个静止区域。
+void removeSubtitleByFlow(const cv::Mat &frame, const cv::Mat &previous,
+                          cv::Mat &mask, double static_threshold)
+{
+    if (previous.empty() || previous.size() != frame.size()) return;
+    int h = frame.rows, w = frame.cols;
+    int y0 = int(h * 0.80), y1 = int(h * 0.96), x1 = int(w * 0.30);
+    int ya = std::max(0, y0 - 40);
+    int yb = std::min(h, y1 + 40);
+    int xb = std::min(w, x1 + 60);
+    if (x1 < 1 || y1 <= y0) return;
+    cv::Rect region(0, y0, x1, y1 - y0);
+    cv::Rect padded(0, ya, xb, yb - ya);
+    cv::Mat current_gray, previous_gray, flow;
+    cv::cvtColor(frame(padded), current_gray, cv::COLOR_BGR2GRAY);
+    cv::cvtColor(previous(padded), previous_gray, cv::COLOR_BGR2GRAY);
+    // 当前帧到四帧前，位移对应当前帧像素位置。
+    cv::calcOpticalFlowFarneback(current_gray, previous_gray, flow,
+                               0.5, 3, 15, 3, 5, 1.2, 0);
+    std::vector<cv::Mat> xy;
+    cv::split(flow, xy);
+    cv::Mat magnitude;
+    cv::magnitude(xy[0], xy[1], magnitude);
+    cv::Mat mag = magnitude(cv::Rect(0, y0 - ya, x1, y1 - y0));
+
+    // 开运算产生的差集是待检查的细小凸起。
+    cv::Mat opened, candidate;
+    cv::morphologyEx(mask, opened, cv::MORPH_OPEN,
+                    cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 31)));
+    cv::subtract(mask(region), opened(region), candidate);
+    cv::Mat moving = mag > 2.0;
+    cv::dilate(moving, moving,
+               cv::getStructuringElement(cv::MORPH_RECT, cv::Size(41, 41)));
+    cv::Mat stationary = mag < static_threshold;
+    cv::Mat remove;
+    cv::bitwise_and(candidate, stationary, remove);
+    cv::bitwise_and(remove, moving, remove);
+    cv::Mat target = mask(region);
+    target.setTo(0, remove);
+}
+
 int main()
 {
     // 创建
@@ -99,6 +141,7 @@ int main()
     // 调参：仅保留分水岭版的参数。
     int smin = 25, vmin = 20, close_radius = 2;
     int subtitle_s = 75; // 0 关闭字幕区域的独立处理
+    int flow_enabled = 1, flow_static = 8;
     int floor_strength = 30, body_seed = 90, reflection_seed = 95;
     cv::namedWindow("Video", cv::WINDOW_NORMAL);
     cv::namedWindow("Seeds and boundaries", cv::WINDOW_NORMAL);
@@ -107,6 +150,8 @@ int main()
     cv::createTrackbar("S min", "Video", &smin, 255);
     cv::createTrackbar("V min", "Video", &vmin, 255);
     cv::createTrackbar("Subtitle S min", "Video", &subtitle_s, 255);
+    cv::createTrackbar("Subtitle flow", "Video", &flow_enabled, 1);
+    cv::createTrackbar("Static x10", "Video", &flow_static, 30);
     cv::createTrackbar("Close radius", "Video", &close_radius, 8);
     cv::createTrackbar("Floor strength", "Video", &floor_strength, 100);
     cv::createTrackbar("Body seed %", "Video", &body_seed, 99);
@@ -115,6 +160,7 @@ int main()
     // Space 暂停/继续，暂停期间也重新计算当前帧。
     cv::Mat frame;
     bool paused = false;
+    std::deque<cv::Mat> history;
     if (!cap.read(frame)) return -1;
 
     // 转化
@@ -161,6 +207,10 @@ int main()
                 cv::MORPH_RECT, cv::Size(d, d));
             cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
         }
+
+        // 与四帧前比较；暂停调参时不更新历史帧。
+        if (flow_enabled && history.size() == 4)
+            removeSubtitleByFlow(frame, history.front(), mask, flow_static / 10.0);
 
         // 轮廓：只保留最大外轮廓，与 Python 测试版一致。
         cv::findContours(
@@ -227,14 +277,21 @@ int main()
         if (key == ' ') paused = !paused;
         if (key == 'r')
         {
+            history.clear();
             cap.set(cv::CAP_PROP_POS_FRAMES, 0);
             if (!cap.read(frame)) break;
         }
-        else if ((!paused || key == 'n') && !cap.read(frame))
+        else if (!paused || key == 'n')
         {
-            // 循环播放，避免调参时视频播完直接退出。
-            cap.set(cv::CAP_PROP_POS_FRAMES, 0);
-            if (!cap.read(frame)) break;
+            history.push_back(frame.clone());
+            if (history.size() > 4) history.pop_front();
+            if (!cap.read(frame))
+            {
+                // 循环播放时清空历史，防止跨片段比较。
+                history.clear();
+                cap.set(cv::CAP_PROP_POS_FRAMES, 0);
+                if (!cap.read(frame)) break;
+            }
         }
     }
     cap.release();
