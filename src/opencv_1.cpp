@@ -2,12 +2,15 @@
 #include <iostream>
 #include <vector>
 #include <algorithm>
+int ankle_step = 3;
+int ankle_threshold = 8;
+
 // 从上向下寻找真实脚踝与倒影脚踝的明暗分层
 int findAnkleAxis(const cv::Mat &hsv, const cv::Mat &feet_mask)
 {
     int n = feet_mask.rows;
-    const int step = 3;       // 比较上下相隔 6 像素的颜色
-    const double threshold = 8.0;
+    const int step = ankle_step;
+    const double threshold = ankle_threshold;
     if (n <= 2 * step + 4) return -1;
 
     cv::Mat v;
@@ -83,13 +86,15 @@ int findSoleByV(const cv::Mat &hsv, const cv::Mat &feet_mask)
 
 // 局部黑边：中心像素比上下邻域都暗，而不是固定 V 上限。
 int local_contrast = 18;
+int local_distance = 4;
+int local_ratio = 20;
 
 int findSoleByNeighborhood(const cv::Mat &hsv, const cv::Mat &feet_mask)
 {
     cv::Mat v, smooth;
     cv::extractChannel(hsv, v, 2);
     cv::blur(v, smooth, cv::Size(3, 3));
-    const int d = 4;
+    const int d = local_distance;
     int best_y = -1;
     int best_score = 0;
     for (int y = d + 1; y < v.rows - d - 1; ++y)
@@ -111,8 +116,8 @@ int findSoleByNeighborhood(const cv::Mat &hsv, const cv::Mat &feet_mask)
                 score += contrast;
             }
         }
-        // 至少 5 个像素、且占有效邻域的 20%，避免孤立噪点。
-        if (votes >= 5 && 5 * votes >= valid && score > best_score)
+        // 至少 5 个像素，且达到指定邻域占比，避免孤立噪点。
+        if (votes >= 5 && 100 * votes >= local_ratio * valid && score > best_score)
         {
             best_score = score;
             best_y = y;
@@ -145,16 +150,43 @@ int main()
         return -1;
     }
 
+    cv::namedWindow("Video", cv::WINDOW_NORMAL);
+    cv::createTrackbar("Ankle threshold", "Video", nullptr, 100);
+    cv::setTrackbarPos("Ankle threshold", "Video", ankle_threshold);
+    cv::createTrackbar("Ankle step", "Video", nullptr, 20);
+    cv::setTrackbarPos("Ankle step", "Video", ankle_step);
+
     cv::namedWindow("V sole", cv::WINDOW_NORMAL);
     cv::createTrackbar("V threshold", "V sole", nullptr, 255);
     cv::setTrackbarPos("V threshold", "V sole", sole_v_threshold);
     cv::namedWindow("Local black sole", cv::WINDOW_NORMAL);
     cv::createTrackbar("Local contrast", "Local black sole", nullptr, 100);
     cv::setTrackbarPos("Local contrast", "Local black sole", local_contrast);
+    cv::createTrackbar("Neighbor distance", "Local black sole", nullptr, 20);
+    cv::setTrackbarPos("Neighbor distance", "Local black sole", local_distance);
+    cv::createTrackbar("Vote percent", "Local black sole", nullptr, 100);
+    cv::setTrackbarPos("Vote percent", "Local black sole", local_ratio);
+
+    cv::resizeWindow("Video", 560, 420);
+    cv::resizeWindow("V sole", 560, 420);
+    cv::resizeWindow("Local black sole", 560, 420);
+    cv::moveWindow("Video", 0, 40);
+    cv::moveWindow("V sole", 570, 40);
+    cv::moveWindow("Local black sole", 1140, 40);
+
+    // Space 暂停/继续，暂停期间也重新计算当前帧。
+    cv::Mat frame;
+    bool paused = false;
+    if (!cap.read(frame)) return -1;
 
     // 转化
-    while (cap.read(img))
+    while (true)
     {
+        img = frame.clone();
+        ankle_threshold = std::max(1, cv::getTrackbarPos("Ankle threshold", "Video"));
+        ankle_step = std::max(1, cv::getTrackbarPos("Ankle step", "Video"));
+        local_distance = std::max(1, cv::getTrackbarPos("Neighbor distance", "Local black sole"));
+        local_ratio = cv::getTrackbarPos("Vote percent", "Local black sole");
         cv::cvtColor(img, hsv_img, cv::COLOR_BGR2HSV);
         cv::inRange(
             hsv_img,
@@ -307,8 +339,20 @@ int main()
         cv::imshow("Video", img);
         cv::imshow("Local black sole", local_img);
         cv::imshow("V sole", v_img);
-        if (cv::waitKey(16.66) == 'q')
-            break;
+        int key = cv::waitKey(16);
+        if (key == 'q' || key == 27) break;
+        if (key == ' ') paused = !paused;
+        if (key == 'r')
+        {
+            cap.set(cv::CAP_PROP_POS_FRAMES, 0);
+            if (!cap.read(frame)) break;
+        }
+        else if (!paused && !cap.read(frame))
+        {
+            // 循环播放，避免调参时视频播完直接退出。
+            cap.set(cv::CAP_PROP_POS_FRAMES, 0);
+            if (!cap.read(frame)) break;
+        }
     }
     cap.release();
     cv::destroyWindow("Video");
