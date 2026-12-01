@@ -1,6 +1,7 @@
 #include <opencv2/opencv.hpp>
 #include <iostream>
 #include <vector>
+#include <algorithm>
 // 从上向下寻找真实脚踝与倒影脚踝的明暗分层
 int findAnkleAxis(const cv::Mat &hsv, const cv::Mat &feet_mask)
 {
@@ -80,6 +81,46 @@ int findSoleByV(const cv::Mat &hsv, const cv::Mat &feet_mask)
     return -1;
 }
 
+// 局部黑边：中心像素比上下邻域都暗，而不是固定 V 上限。
+int local_contrast = 18;
+
+int findSoleByNeighborhood(const cv::Mat &hsv, const cv::Mat &feet_mask)
+{
+    cv::Mat v, smooth;
+    cv::extractChannel(hsv, v, 2);
+    cv::blur(v, smooth, cv::Size(3, 3));
+    const int d = 4;
+    int best_y = -1;
+    int best_score = 0;
+    for (int y = d + 1; y < v.rows - d - 1; ++y)
+    {
+        int valid = 0, votes = 0, score = 0;
+        for (int x = 1; x < v.cols - 1; ++x)
+        {
+            // 黑色中心不必属于原始 HSV 掩码，否则真正的黑边可能被漏掉。
+            if (!feet_mask.at<uchar>(y - d, x) ||
+                !feet_mask.at<uchar>(y + d, x)) continue;
+            ++valid;
+            int center = v.at<uchar>(y, x);
+            int above = smooth.at<uchar>(y - d, x);
+            int below = smooth.at<uchar>(y + d, x);
+            int contrast = std::min(above, below) - center;
+            if (contrast >= local_contrast)
+            {
+                ++votes;
+                score += contrast;
+            }
+        }
+        // 至少 5 个像素、且占有效邻域的 20%，避免孤立噪点。
+        if (votes >= 5 && 5 * votes >= valid && score > best_score)
+        {
+            best_score = score;
+            best_y = y;
+        }
+    }
+    return best_y;
+}
+
 int main()
 {
     // 创建
@@ -107,6 +148,9 @@ int main()
     cv::namedWindow("V sole", cv::WINDOW_NORMAL);
     cv::createTrackbar("V threshold", "V sole", nullptr, 255);
     cv::setTrackbarPos("V threshold", "V sole", sole_v_threshold);
+    cv::namedWindow("Local black sole", cv::WINDOW_NORMAL);
+    cv::createTrackbar("Local contrast", "Local black sole", nullptr, 100);
+    cv::setTrackbarPos("Local contrast", "Local black sole", local_contrast);
 
     // 转化
     while (cap.read(img))
@@ -125,9 +169,13 @@ int main()
             cv::RETR_EXTERNAL,
             cv::CHAIN_APPROX_SIMPLE);
 
-        // 两个算法使用同一份原始前景，互不影响
+        // 三个算法使用同一份原始前景，互不影响
         cv::Mat v_mask = mask.clone();
         cv::Mat v_img = img.clone();
+        cv::Mat local_mask = mask.clone();
+        cv::Mat local_img = img.clone();
+        local_contrast = std::max(1, cv::getTrackbarPos(
+            "Local contrast", "Local black sole"));
         sole_v_threshold = cv::getTrackbarPos("V threshold", "V sole");
 
         for (int i = 0; i < contours.size(); i++)
@@ -164,6 +212,19 @@ int main()
                         v_left.rowRange(vl + 1, v_left.rows).setTo(0);
                     if (vr >= 0 && vr + 1 < v_right.rows)
                         v_right.rowRange(vr + 1, v_right.rows).setTo(0);
+
+                    // 局部黑边对照组，仍然独立处理左右脚。
+                    cv::Mat local_feet = local_mask(feet);
+                    cv::Mat local_left = local_feet.colRange(0, mid_x);
+                    cv::Mat local_right = local_feet.colRange(mid_x, local_feet.cols);
+                    int ll = findSoleByNeighborhood(
+                        feet_hsv.colRange(0, mid_x), local_left);
+                    int lr = findSoleByNeighborhood(
+                        feet_hsv.colRange(mid_x, feet_hsv.cols), local_right);
+                    if (ll >= 0 && ll + 1 < local_left.rows)
+                        local_left.rowRange(ll + 1, local_left.rows).setTo(0);
+                    if (lr >= 0 && lr + 1 < local_right.rows)
+                        local_right.rowRange(lr + 1, local_right.rows).setTo(0);
 
                     if (left_axis >= 0 && left_axis + 1 < left.rows)
                         left.rowRange(left_axis + 1, left.rows).setTo(0);
@@ -220,8 +281,31 @@ int main()
                     cv::drawContours(v_img, contours, i, cv::Scalar(0, 0, 255), 2);
         }
 
+        // 绘制第三组轮廓；主体消失时同样回退。
+        std::vector<std::vector<cv::Point>> local_contours;
+        cv::findContours(local_mask, local_contours, cv::RETR_EXTERNAL,
+                         cv::CHAIN_APPROX_SIMPLE);
+        bool local_drawn = false;
+        for (int i = 0; i < local_contours.size(); ++i)
+        {
+            if (cv::contourArea(local_contours[i]) > 100000)
+            {
+                cv::drawContours(local_img, local_contours, i,
+                                 cv::Scalar(0, 0, 255), 2);
+                local_drawn = true;
+            }
+        }
+        if (!local_drawn)
+        {
+            for (int i = 0; i < contours.size(); ++i)
+                if (cv::contourArea(contours[i]) > 100000)
+                    cv::drawContours(local_img, contours, i,
+                                     cv::Scalar(0, 0, 255), 2);
+        }
+
         // 显示视频
         cv::imshow("Video", img);
+        cv::imshow("Local black sole", local_img);
         cv::imshow("V sole", v_img);
         if (cv::waitKey(16.66) == 'q')
             break;
@@ -229,5 +313,6 @@ int main()
     cap.release();
     cv::destroyWindow("Video");
     cv::destroyWindow("V sole");
+    cv::destroyWindow("Local black sole");
     return 0;
 }
