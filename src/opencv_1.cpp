@@ -1,40 +1,61 @@
 #include <opencv2/opencv.hpp>
 #include <iostream>
 #include <vector>
-// 分别寻找真实脚踝和倒影脚踝的局部最小宽度
-int findAnkleAxis(const cv::Mat &feet_mask)
+// 从上向下寻找真实脚踝与倒影脚踝的明暗分层
+int findAnkleAxis(const cv::Mat &hsv, const cv::Mat &feet_mask)
 {
     int n = feet_mask.rows;
-    if (n < 4) return -1;
+    const int step = 3;       // 比较上下相隔 6 像素的颜色
+    const double threshold = 8.0;
+    if (n <= 2 * step + 4) return -1;
 
-    std::vector<int> widths(n);
-    for (int y = 0; y < n; ++y)
-        widths[y] = cv::countNonZero(feet_mask.row(y));
-
-    int middle = n / 2;
-    int y1 = -1, y2 = -1;
-    for (int y = 1; y < n - 1; ++y)
+    cv::Mat v;
+    cv::extractChannel(hsv, v, 2);
+    std::vector<double> gradient(n, 0);
+    for (int y = step; y < n - step; ++y)
     {
-        // 排除背景和非极小值，允许平坦的极小值
-        if (widths[y] == 0 || widths[y] > widths[y - 1] ||
-            widths[y] > widths[y + 1] ||
-            (widths[y] == widths[y - 1] && widths[y] == widths[y + 1]))
-            continue;
-
-        // 上半区找真实脚踝，下半区找倒影脚踝
-        if (y < middle)
+        double sum = 0;
+        int count = 0;
+        for (int x = 0; x < feet_mask.cols; ++x)
         {
-            if (y1 == -1 || widths[y] < widths[y1])
-                y1 = y;
+            // 只比较上下均属于前景的像素，避免蓝色背景干扰
+            if (feet_mask.at<uchar>(y - step, x) &&
+                feet_mask.at<uchar>(y + step, x))
+            {
+                sum += int(v.at<uchar>(y + step, x)) -
+                       int(v.at<uchar>(y - step, x));
+                ++count;
+            }
         }
-        else
-        {
-            if (y2 == -1 || widths[y] < widths[y2])
-                y2 = y;
-        }
+        if (count >= 5) gradient[y] = sum / count;
     }
 
-    if (y1 == -1 || y2 == -1) return -1;
+    // 脚底黑边：中下部最明显的由亮变暗
+    int sole = n / 3;
+    for (int y = sole + 1; y < n - step; ++y)
+        if (gradient[y] < gradient[sole]) sole = y;
+
+    // 真实脚踝：脚底上方由深褐色变黄色
+    int y1 = -1;
+    for (int y = step; y < sole; ++y)
+        if (gradient[y] >= threshold &&
+            (y1 < 0 || gradient[y] > gradient[y1])) y1 = y;
+
+    // 先越过脚底黑边，找到倒影重新变亮的位置
+    int bright = -1;
+    for (int y = sole + 1; y < n - step; ++y)
+        if (gradient[y] >= threshold &&
+            (bright < 0 || gradient[y] > gradient[bright])) bright = y;
+
+    // 倒影脚踝：再由黄色变为深褐色
+    int y2 = -1;
+    if (bright >= 0)
+        for (int y = bright + 1; y < n - step; ++y)
+            if (gradient[y] <= -threshold &&
+                (y2 < 0 || gradient[y] < gradient[y2])) y2 = y;
+
+    // 两处颜色分层不完整时，不切割
+    if (y1 < 0 || y2 < 0 || gradient[sole] > -threshold) return -1;
     return (y1 + y2) / 2;
 }
 
@@ -96,25 +117,12 @@ int main()
                     cv::Mat left = feet_mask.colRange(0, mid_x);
                     cv::Mat right = feet_mask.colRange(mid_x, feet_mask.cols);
 
-                    // 放大原始脚部图像后重新进行 HSV 筛选
-                    const int scale = 4;
-                    cv::Mat enlarged, enlarged_hsv, enlarged_mask;
-                    cv::resize(img(feet), enlarged, cv::Size(),
-                               scale, scale, cv::INTER_CUBIC);
-                    cv::cvtColor(enlarged, enlarged_hsv, cv::COLOR_BGR2HSV);
-                    cv::inRange(enlarged_hsv, cv::Scalar(0, 25, 25),
-                                cv::Scalar(45, 255, 255), enlarged_mask);
-
-                    // 在放大后的图像中独立寻找左右脚的镜像轴
-                    int enlarged_mid = mid_x * scale;
+                    // 使用原始 HSV 图像，左右脚独立检测颜色分层
+                    cv::Mat feet_hsv = hsv_img(feet);
                     int left_axis = findAnkleAxis(
-                        enlarged_mask.colRange(0, enlarged_mid));
+                        feet_hsv.colRange(0, mid_x), left);
                     int right_axis = findAnkleAxis(
-                        enlarged_mask.colRange(enlarged_mid, enlarged_mask.cols));
-
-                    // 将切割高度还原到原图坐标，保留 -1 失败标记
-                    if (left_axis >= 0) left_axis /= scale;
-                    if (right_axis >= 0) right_axis /= scale;
+                        feet_hsv.colRange(mid_x, feet_hsv.cols), right);
 
                     if (left_axis >= 0 && left_axis + 1 < left.rows)
                         left.rowRange(left_axis + 1, left.rows).setTo(0);
