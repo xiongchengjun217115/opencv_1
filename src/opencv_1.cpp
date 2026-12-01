@@ -1,7 +1,7 @@
 #include <opencv2/opencv.hpp>
 #include <iostream>
 #include <vector>
-// 分别寻找真实脚踝和倒影脚踝的局部最小宽度
+// 先找脚掌最宽处，再向两侧寻找最近的脚踝极小值
 int findAnkleAxis(const cv::Mat &feet_mask)
 {
     int n = feet_mask.rows;
@@ -11,26 +11,59 @@ int findAnkleAxis(const cv::Mat &feet_mask)
     for (int y = 0; y < n; ++y)
         widths[y] = cv::countNonZero(feet_mask.row(y));
 
-    int middle = n / 2;
-    int y1 = -1, y2 = -1;
-    for (int y = 1; y < n - 1; ++y)
+    // 找出局部极小值和极大值，连续等宽的行按一个极值处理
+    std::vector<int> minima, maxima;
+    for (int a = 0; a < n;)
     {
-        // 排除背景和非极小值，允许平坦的极小值
-        if (widths[y] == 0 || widths[y] > widths[y - 1] ||
-            widths[y] > widths[y + 1] ||
-            (widths[y] == widths[y - 1] && widths[y] == widths[y + 1]))
-            continue;
-
-        // 上半区找真实脚踝，下半区找倒影脚踝
-        if (y < middle)
+        int b = a;
+        while (b + 1 < n && widths[b + 1] == widths[a])
+            ++b;
+        if (a > 0 && b + 1 < n && widths[a] > 0)
         {
-            if (y1 == -1 || widths[y] < widths[y1])
-                y1 = y;
+            int y = (a + b) / 2;
+            if (widths[a] < widths[a - 1] && widths[a] < widths[b + 1])
+                minima.push_back(y);
+            if (widths[a] > widths[a - 1] && widths[a] > widths[b + 1])
+                maxima.push_back(y);
         }
-        else
+        a = b + 1;
+    }
+
+    int best_peak = -1;
+    int y1 = -1, y2 = -1;
+    for (int peak : maxima)
+    {
+        int upper = -1, lower = -1;
+        for (int y : minima)
         {
-            if (y2 == -1 || widths[y] < widths[y2])
-                y2 = y;
+            if (y < peak)
+                upper = y;
+            else if (y > peak)
+            {
+                lower = y;
+                break;
+            }
+        }
+        if (upper == -1 || lower == -1) continue;
+
+        // 不跨越完全没有前景的行，以免把不相连的倒影当作脚掌
+        bool connected_rows = true;
+        for (int y = upper; y <= lower; ++y)
+        {
+            if (widths[y] == 0)
+            {
+                connected_rows = false;
+                break;
+            }
+        }
+        if (!connected_rows) continue;
+
+        // 在两侧都有极小值的候选中选择最宽的脚掌
+        if (best_peak == -1 || widths[peak] > widths[best_peak])
+        {
+            best_peak = peak;
+            y1 = upper;
+            y2 = lower;
         }
     }
 
