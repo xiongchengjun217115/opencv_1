@@ -114,6 +114,73 @@ void removeSubtitleByFlow(const cv::Mat &frame, const cv::Mat &previous,
     target.setTo(0, remove);
 }
 
+// 头部和地面交界分块处理，其余区域不变。
+void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
+                   int head_h, int head_s, int head_v, int head_percent,
+                   int seam_kernel, int seam_v, int floor_strength)
+{
+    std::vector<std::vector<cv::Point>> cs;
+    cv::findContours(mask.clone(), cs, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    if (cs.empty()) return;
+    int best = 0;
+    for (int i = 1; i < static_cast<int>(cs.size()); ++i)
+        if (cv::contourArea(cs[i]) > cv::contourArea(cs[best])) best = i;
+    if (cv::contourArea(cs[best]) <= mask.total() * 0.01) return;
+    cv::Rect rect = cv::boundingRect(cs[best]);
+    int h = frame.rows, w = frame.cols;
+
+    // 最大轮廓上部使用独立 HSV 参数，补回绿色眼睛边缘。
+    if (head_percent > 0)
+    {
+        int x0 = std::max(0, rect.x - 12);
+        int x1 = std::min(w, rect.x + rect.width + 12);
+        int y0 = std::max(0, rect.y - 12);
+        int y1 = std::min(h, rect.y + rect.height * head_percent / 100);
+        if (x1 > x0 && y1 > y0)
+        {
+            cv::Rect head(x0, y0, x1 - x0, y1 - y0);
+            cv::Mat target = mask(head);
+            cv::Mat nearby, head_mask;
+            cv::dilate(target.clone(), nearby, cv::getStructuringElement(
+                cv::MORPH_RECT, cv::Size(25, 25)));
+            cv::inRange(hsv(head), cv::Scalar(0, head_s, head_v),
+                        cv::Scalar(head_h, 255, 255), head_mask);
+            cv::bitwise_and(head_mask, nearby, head_mask);
+            cv::bitwise_or(target, head_mask, target);
+            cv::Mat repaired;
+            cv::morphologyEx(target.clone(), repaired, cv::MORPH_CLOSE,
+                cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7)));
+            repaired.copyTo(target);
+        }
+    }
+
+    // 复用 Sobel 地面检测，仅在全身镜头处理横向黑线。
+    if (seam_kernel <= 0 || h < 20 || w < 10 ||
+        rect.y + rect.height <= h * 0.90) return;
+    cv::Mat gray;
+    cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
+    int side = std::max(1, int(w * 0.15));
+    cv::Mat strength = (profile(gray.colRange(0, side)) +
+                        profile(gray.colRange(w - side, w))) * 0.5;
+    int lo = int(h * 0.60), hi = int(h * 0.80);
+    double peak;
+    cv::Point pos;
+    cv::minMaxLoc(strength.rowRange(lo, hi), nullptr, &peak, nullptr, &pos);
+    if (peak < floor_strength) return;
+    int seam = lo + pos.y;
+    int a = std::max(0, seam - 25), b = std::min(h, seam + 26);
+    int d = seam_kernel | 1;
+    cv::Mat opened, closed;
+    cv::Mat vertical = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(1, d));
+    cv::morphologyEx(mask, opened, cv::MORPH_OPEN, vertical);
+    cv::morphologyEx(opened, closed, cv::MORPH_CLOSE, vertical);
+    cv::Mat value, dark;
+    cv::extractChannel(hsv.rowRange(a, b), value, 2);
+    cv::compare(value, cv::Scalar(seam_v), dark, cv::CMP_LT);
+    cv::Mat target = mask.rowRange(a, b);
+    closed.rowRange(a, b).copyTo(target, dark);
+}
+
 int main()
 {
     // 创建
@@ -142,9 +209,13 @@ int main()
     int smin = 25, vmin = 20, close_radius = 2;
     int subtitle_s = 75; // 0 关闭字幕区域的独立处理
     int flow_enabled = 1, flow_static = 8;
+    int head_h = 85, head_s = 25, head_v = 10, head_percent = 40;
+    int seam_kernel = 21, seam_v = 100;
     int floor_strength = 30, body_seed = 90, reflection_seed = 95;
     cv::namedWindow("Video", cv::WINDOW_NORMAL);
     cv::namedWindow("Seeds and boundaries", cv::WINDOW_NORMAL);
+    cv::namedWindow("Region controls", cv::WINDOW_NORMAL);
+    cv::resizeWindow("Region controls", 420, 300);
     cv::resizeWindow("Video", 700, 650);
     cv::resizeWindow("Seeds and boundaries", 600, 600);
     cv::createTrackbar("S min", "Video", &smin, 255);
@@ -156,6 +227,12 @@ int main()
     cv::createTrackbar("Floor strength", "Video", &floor_strength, 100);
     cv::createTrackbar("Body seed %", "Video", &body_seed, 99);
     cv::createTrackbar("Reflection seed %", "Video", &reflection_seed, 99);
+    cv::createTrackbar("Head H max", "Region controls", &head_h, 179);
+    cv::createTrackbar("Head S min", "Region controls", &head_s, 255);
+    cv::createTrackbar("Head V min", "Region controls", &head_v, 255);
+    cv::createTrackbar("Head height %", "Region controls", &head_percent, 65);
+    cv::createTrackbar("Seam kernel", "Region controls", &seam_kernel, 61);
+    cv::createTrackbar("Seam V max", "Region controls", &seam_v, 255);
 
     // Space 暂停/继续，暂停期间也重新计算当前帧。
     cv::Mat frame;
@@ -207,6 +284,11 @@ int main()
                 cv::MORPH_RECT, cv::Size(d, d));
             cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
         }
+
+        // 分块修补眼睛和地面黑线，继续原来的字幕光流与分水岭。
+        repairRegions(img, hsv_img, mask, head_h, head_s, head_v,
+                      head_percent, seam_kernel, seam_v, floor_strength);
+        cv::imshow("Region controls", mask);
 
         // 与四帧前比较；暂停调参时不更新历史帧。
         if (flow_enabled && history.size() == 4)
@@ -297,5 +379,6 @@ int main()
     cap.release();
     cv::destroyWindow("Video");
     cv::destroyWindow("Seeds and boundaries");
+    cv::destroyWindow("Region controls");
     return 0;
 }
