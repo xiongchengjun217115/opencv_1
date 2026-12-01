@@ -126,10 +126,22 @@ int main()
                     cv::Rect feet(rect.x, top, rect.width,
                                   rect.y + rect.height - top);
                     cv::Mat feet_mask = mask(feet);
-                    int axis = findAnkleAxis(feet_mask);
-                    // 未找到可信的镜像结构时，不切割
-                    if (axis >= 0 && axis + 1 < feet_mask.rows)
-                        feet_mask.rowRange(axis + 1, feet_mask.rows).setTo(0);
+                    // 暂时以外接矩形中心线分开左右脚
+                    int mid_x = feet_mask.cols / 2;
+                    if (mid_x > 0 && mid_x < feet_mask.cols)
+                    {
+                        cv::Mat left = feet_mask.colRange(0, mid_x);
+                        cv::Mat right = feet_mask.colRange(mid_x, feet_mask.cols);
+
+                        // 左右脚分别寻找镜像轴，互不影响
+                        int left_axis = findAnkleAxis(left);
+                        int right_axis = findAnkleAxis(right);
+
+                        if (left_axis >= 0 && left_axis + 1 < left.rows)
+                            left.rowRange(left_axis + 1, left.rows).setTo(0);
+                        if (right_axis >= 0 && right_axis + 1 < right.rows)
+                            right.rowRange(right_axis + 1, right.rows).setTo(0);
+                    }
                 }
                 else
                 {
