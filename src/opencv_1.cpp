@@ -103,7 +103,7 @@ int main()
                 int best_y = -1;
                 int max_count = 0;
 
-                //处理脚部
+                // 处理脚部
                 cv::Mat black_mask;
                 cv::inRange(
                     feet_v,
@@ -112,7 +112,7 @@ int main()
                     black_mask);
                 cv::Mat kernel_black =
                     cv::getStructuringElement(
-                        cv::MORPH_RECT, cv::Size(5, 3));
+                        cv::MORPH_RECT, cv::Size(9, 3));
 
                 cv::morphologyEx(
                     black_mask,
@@ -120,31 +120,42 @@ int main()
                     cv::MORPH_CLOSE,
                     kernel_black);
                 cv::imshow("Black", black_mask);
+                std::vector<std::vector<cv::Point>> foot_contours;
+                cv::findContours(
+                    black_mask,
+                    foot_contours,
+                    cv::RETR_EXTERNAL,
+                    cv::CHAIN_APPROX_SIMPLE);
+                cv::drawContours(
+                    img(feet),
+                    foot_contours,
+                    -1,
+                    cv::Scalar(0, 0, 255),
+                    2);
 
+        //         for (int y = 0; y < negative_gradient.rows; y++)
+        //         {
+        //             int count = cv::countNonZero(negative_gradient.row(y));
 
-                for (int y = 0; y < negative_gradient.rows; y++)
-                {
-                    int count = cv::countNonZero(negative_gradient.row(y));
+        //             if (count > max_count)
+        //             {
+        //                 max_count = count;
+        //                 best_y = y;
+        //             }
+        //         }
+        //         if (best_y >= 0 && max_count > 20)
+        //         {
+        //             int cut_y = feet.y + best_y;
 
-                    if (count > max_count)
-                    {
-                        max_count = count;
-                        best_y = y;
-                    }
-                }
-                if (best_y >= 0 && max_count > 20)
-                {
-                    int cut_y = feet.y + best_y;
+        //             cv::Rect shadow(
+        //                 rect.x,
+        //                 cut_y,
+        //                 rect.width,
+        //                 rect.y + rect.height - cut_y);
 
-                    cv::Rect shadow(
-                        rect.x,
-                        cut_y,
-                        rect.width,
-                        rect.y + rect.height - cut_y);
-
-                    mask(shadow).setTo(0);
-                }
-            }
+        //             mask(shadow).setTo(0);
+        //         }
+             }
         }
         cv::findContours(mask, contours,
                          cv::RETR_EXTERNAL,
