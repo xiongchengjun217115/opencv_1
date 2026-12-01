@@ -98,6 +98,7 @@ int main()
 
     // 调参：仅保留分水岭版的参数。
     int smin = 25, vmin = 20, close_radius = 2;
+    int subtitle_s = 75; // 0 关闭字幕区域的独立处理
     int floor_strength = 30, body_seed = 90, reflection_seed = 95;
     cv::namedWindow("Video", cv::WINDOW_NORMAL);
     cv::namedWindow("Seeds and boundaries", cv::WINDOW_NORMAL);
@@ -105,6 +106,7 @@ int main()
     cv::resizeWindow("Seeds and boundaries", 600, 600);
     cv::createTrackbar("S min", "Video", &smin, 255);
     cv::createTrackbar("V min", "Video", &vmin, 255);
+    cv::createTrackbar("Subtitle S min", "Video", &subtitle_s, 255);
     cv::createTrackbar("Close radius", "Video", &close_radius, 8);
     cv::createTrackbar("Floor strength", "Video", &floor_strength, 100);
     cv::createTrackbar("Body seed %", "Video", &body_seed, 99);
@@ -125,6 +127,28 @@ int main()
             cv::Scalar(0, smin, vmin),
             cv::Scalar(45, 255, 255),
             mask);
+
+        // 字幕位于左下角，仅在此区域提高饱和度下限。
+        // 横向闭运算实测会把字幕连接到脚部，因此使用纵向闭运算。
+        if (subtitle_s > 0)
+        {
+            int y0 = static_cast<int>(img.rows * 0.80);
+            int y1 = static_cast<int>(img.rows * 0.96);
+            int x1 = static_cast<int>(img.cols * 0.30);
+            if (x1 > 0 && y1 > y0)
+            {
+                cv::Rect subtitle(0, y0, x1, y1 - y0);
+                cv::Mat sub_mask;
+                cv::inRange(hsv_img(subtitle),
+                            cv::Scalar(0, std::max(smin, subtitle_s), vmin),
+                            cv::Scalar(45, 255, 255), sub_mask);
+                cv::Mat sub_kernel = cv::getStructuringElement(
+                    cv::MORPH_RECT, cv::Size(3, 15));
+                cv::morphologyEx(sub_mask, sub_mask, cv::MORPH_CLOSE, sub_kernel);
+                cv::Mat target = mask(subtitle);
+                sub_mask.copyTo(target);
+            }
+        }
 
         // 使用 Python 版的开闭运算，连接主体并过滤小噪点。
         cv::Mat kernel = cv::getStructuringElement(
