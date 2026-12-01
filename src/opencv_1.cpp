@@ -102,7 +102,13 @@ int main()
                     kernel);
                 int best_y = -1;
                 int max_count = 0;
-
+                cv::Mat black_mask;
+                cv::inRange(
+                    feet_v,
+                    cv::Scalar(0),
+                    cv::Scalar(30),
+                    black_mask);
+                cv::imshow("Black", black_mask);
                 for (int y = 0; y < negative_gradient.rows; y++)
                 {
                     int count = cv::countNonZero(negative_gradient.row(y));
@@ -139,6 +145,7 @@ int main()
                                  cv::Scalar(0, 0, 255), 2);
             }
         }
+
         // 显示
         // cv::namedWindow("Image1", cv::WINDOW_NORMAL);
         // cv::namedWindow("Image2", cv::WINDOW_NORMAL);
@@ -150,7 +157,7 @@ int main()
 
         // 显示视频
         cv::imshow("Video", img);
-        if (cv::waitKey(1) == 'q')
+        if (cv::waitKey(16.66) == 'q')
             break;
     }
     cap.release();
