@@ -28,39 +28,12 @@ int main()
     // 转化
     while (cap.read(img))
     {
-        // cv::cvtColor(img, gray_img, cv::COLOR_BGR2GRAY);
         cv::cvtColor(img, hsv_img, cv::COLOR_BGR2HSV);
         cv::inRange(
             hsv_img,
             cv::Scalar(0, 25, 25),
             cv::Scalar(45, 255, 255),
             mask);
-        // cv::bitwise_not(mask, mask);
-        // cv::Mat kernel = cv::getStructuringElement(
-        //     cv::MORPH_RECT, cv::Size(5, 5));
-        // cv::erode(mask, mask, kernel);
-        // cv::Mat kernel = cv::getStructuringElement(
-        //     cv::MORPH_ELLIPSE, cv::Size(3, 3));
-        // cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
-
-        // 调参
-        //   int hmin = 0, smin = 0, vmin = 0;
-        //   int hmax = 179, smax = 255, vmax = 255;
-        //   cv::namedWindow("Trackbars", cv::WINDOW_NORMAL);
-        //   cv::resizeWindow("Trackbars", 960, 640);
-        //   cv::createTrackbar("hmin", "Trackbars", &hmin, 179);
-        //   cv::createTrackbar("smin", "Trackbars", &smin, 255);
-        //   cv::createTrackbar("vmin", "Trackbars", &vmin, 255);
-        //   cv::createTrackbar("hmax", "Trackbars", &hmax, 179);
-        //   cv::createTrackbar("smax", "Trackbars", &smax, 255);
-        //   cv::createTrackbar("vmax", "Trackbars", &vmax, 255);
-        //   while(true) {
-        //   cv::Scalar lower(hmin, smin, vmin);
-        //   cv::Scalar upper(hmax, smax, vmax);
-        //   cv::inRange(hsv_img, lower, upper, mask);
-        //   cv::imshow("Trackbars", mask);
-        //   if (cv::waitKey(30) == 'q') break;
-        //   }
 
         // 轮廓
         cv::findContours(
@@ -133,28 +106,6 @@ int main()
                     cv::Scalar(0, 0, 255),
                     2);
 
-                for (int y = 0; y < negative_gradient.rows; y++)
-                {
-                    int count = cv::countNonZero(negative_gradient.row(y));
-
-                    if (count > max_count)
-                    {
-                        max_count = count;
-                        best_y = y;
-                    }
-                }
-                if (best_y >= 0 && max_count > 20)
-                {
-                    int cut_y = feet.y + best_y;
-
-                    cv::Rect shadow(
-                        rect.x,
-                        cut_y,
-                        rect.width,
-                        rect.y + rect.height - cut_y);
-
-                    mask(shadow).setTo(0);
-                }
              }
         }
         cv::findContours(mask, contours,
@@ -169,15 +120,6 @@ int main()
                                  cv::Scalar(0, 0, 255), 2);
             }
         }
-
-        // 显示
-        // cv::namedWindow("Image1", cv::WINDOW_NORMAL);
-        // cv::namedWindow("Image2", cv::WINDOW_NORMAL);
-        // std::cout << img.at<cv::Vec3b>(75, 138) << std::endl;
-        // cv::imshow("Image1", hsv_img);
-        // cv::imshow("Image2", mask);
-        // cv::imshow("Contour", img);
-        // cv::waitKey(0);
 
         // 显示视频
         cv::imshow("Video", img);
