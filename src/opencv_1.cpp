@@ -15,7 +15,7 @@ cv::Mat 计算行梯度(const cv::Mat &侧边图像)
 }
 
 // 分水岭算法
-void 去除倒影(cv::Mat &灰度图, cv::Mat &颜色图, cv::Mat &掩码,
+void 去除倒影(cv::Mat &灰度图, cv::Mat &hsv, cv::Mat &掩码,
                   cv::Rect 外接矩形, cv::Mat &调试图, int 地面线位置, double 梯度峰值,
                   int 地面梯度阈值, int 主体种子百分比, int 倒影种子百分比)
 {
@@ -45,8 +45,8 @@ void 去除倒影(cv::Mat &灰度图, cv::Mat &颜色图, cv::Mat &掩码,
 
     // S、V、灰度
     cv::Mat 饱和度图, 亮度图, 特征图;
-    cv::extractChannel(颜色图, 饱和度图, 1);
-    cv::extractChannel(颜色图, 亮度图, 2);
+    cv::extractChannel(hsv, 饱和度图, 1);
+    cv::extractChannel(hsv, 亮度图, 2);
     std::vector<cv::Mat> 通道数组 = {
         饱和度图.rowRange(区域上边界, 图像高度), 亮度图.rowRange(区域上边界, 图像高度), 灰度图.rowRange(区域上边界, 图像高度)
     };
@@ -100,7 +100,7 @@ void 光流去字幕(const cv::Mat &当前帧, const cv::Mat &历史帧,
 }
 
 // 头部和地面分块处理
-void 分块修补(const cv::Mat &当前帧, const cv::Mat &颜色图, cv::Mat &掩码,
+void 分块修补(const cv::Mat &当前帧, const cv::Mat &hsv, cv::Mat &掩码,
                    int 头部色相上限, int 头部饱和度下限, int 头部亮度下限, int 头部高度百分比,
                    int 头部闭运算尺寸, int 右眼色相上限, int 右眼饱和度下限, int 右眼亮度下限,
                    int 右眼凸包修补尺寸, int 黑线亮度下限,
@@ -130,7 +130,7 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &颜色图, cv::Mat &�
             cv::Mat 邻近区域, 头部掩码;
             cv::dilate(待处理区域.clone(), 邻近区域, cv::getStructuringElement(
                 cv::MORPH_RECT, cv::Size(25, 25)));
-            cv::inRange(颜色图(头部区域), cv::Scalar(0, 头部饱和度下限, 头部亮度下限),
+            cv::inRange(hsv(头部区域), cv::Scalar(0, 头部饱和度下限, 头部亮度下限),
                         cv::Scalar(头部色相上限, 255, 255), 头部掩码);
             cv::bitwise_and(头部掩码, 邻近区域, 头部掩码);
             // 特写右眼 HSV
@@ -141,7 +141,7 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &颜色图, cv::Mat &�
                 cv::Mat 右眼邻近区域, 右眼掩码;
                 cv::dilate(待处理区域.clone(), 右眼邻近区域, cv::getStructuringElement(
                     cv::MORPH_ELLIPSE, cv::Size(61, 61)));
-                cv::inRange(颜色图(头部区域), cv::Scalar(0, 右眼饱和度下限, 右眼亮度下限),
+                cv::inRange(hsv(头部区域), cv::Scalar(0, 右眼饱和度下限, 右眼亮度下限),
                             cv::Scalar(右眼色相上限, 255, 255), 右眼掩码);
                 cv::bitwise_and(右眼掩码, 右眼邻近区域, 右眼掩码);
                 cv::Mat 右半头部掩码 = 头部掩码.colRange(中间列, 头部区域.width);
@@ -203,7 +203,7 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &颜色图, cv::Mat &�
         地面线位置 <= 外接矩形.y || 地面线位置 >= 外接矩形.y + 外接矩形.height) return;
     int 起始行 = std::max(0, 地面线位置 - 25), 结束行 = std::min(图像高度, 地面线位置 + 26);
     cv::Mat 待处理区域 = 掩码.rowRange(起始行, 结束行);
-    cv::inRange(颜色图.rowRange(起始行, 结束行), cv::Scalar(0, 40, 黑线亮度下限),
+    cv::inRange(hsv.rowRange(起始行, 结束行), cv::Scalar(0, 40, 黑线亮度下限),
                 cv::Scalar(35, 255, 255), 待处理区域);
 }
 
@@ -212,7 +212,7 @@ int main()
     // 创建
     cv::Mat 图像;
     cv::Mat 灰度图像;
-    cv::Mat 色相饱和度亮度图;
+    cv::Mat hsv;
     cv::Mat 掩码;
     std::vector<std::vector<cv::Point>> 轮廓数组;
 
@@ -233,35 +233,35 @@ int main()
     int 右眼色相上限 = 95, 右眼饱和度下限 = 12, 右眼亮度下限 = 3, 右眼凸包修补尺寸 = 25;
     int 黑线亮度下限 = 80;
     int 地面梯度阈值 = 30, 主体种子百分比 = 90, 倒影种子百分比 = 95;
-    cv::namedWindow("Video", cv::WINDOW_NORMAL);
-    // cv::namedWindow("Seeds and boundaries", cv::WINDOW_NORMAL);
-    // cv::namedWindow("Region controls", cv::WINDOW_NORMAL);
-    // cv::resizeWindow("Region controls", 420, 300);
-    cv::resizeWindow("Video", 700, 650);
-    // cv::resizeWindow("Seeds and boundaries", 600, 600);
-    // cv::createTrackbar("S min", "Video", &主体饱和度下限, 255);
-    // cv::createTrackbar("V min", "Video", &主体亮度下限, 255);
-    // cv::createTrackbar("Subtitle S min", "Video", &字幕饱和度下限, 255);
-    // cv::createTrackbar("Subtitle flow", "Video", &光流开关, 1);
-    // cv::createTrackbar("Static x10", "Video", &静止阈值十倍, 30);
-    // cv::createTrackbar("Close radius", "Video", &闭运算半径, 8);
-    // cv::createTrackbar("Floor strength", "Video", &地面梯度阈值, 100);
-    // cv::createTrackbar("Body seed %", "Video", &主体种子百分比, 99);
-    // cv::createTrackbar("Reflection seed %", "Video", &倒影种子百分比, 99);
-    // cv::createTrackbar("Head H max", "Region controls", &头部色相上限, 179);
-    // cv::createTrackbar("Head S min", "Region controls", &头部饱和度下限, 255);
-    // cv::createTrackbar("Head V min", "Region controls", &头部亮度下限, 255);
-    // cv::createTrackbar("Head height %", "Region controls", &头部高度百分比, 65);
-    // cv::createTrackbar("Head close", "Region controls", &头部闭运算尺寸, 41);
-    // cv::namedWindow("Right eye", cv::WINDOW_NORMAL);
-    // cv::resizeWindow("Right eye", 420, 180);
-    // cv::createTrackbar("Right H max", "Right eye", &右眼色相上限, 179);
-    // cv::createTrackbar("Right S min", "Right eye", &右眼饱和度下限, 255);
-    // cv::createTrackbar("Right V min", "Right eye", &右眼亮度下限, 255);
-    // cv::createTrackbar("Right hull", "Right eye", &右眼凸包修补尺寸, 61);
-    // cv::createTrackbar("Seam V min", "Region controls", &黑线亮度下限, 255);
+    cv::namedWindow("识别结果", cv::WINDOW_NORMAL);
+    // cv::namedWindow("种子和边界", cv::WINDOW_NORMAL);
+    // cv::namedWindow("区域调参", cv::WINDOW_NORMAL);
+    // cv::resizeWindow("区域调参", 420, 300);
+    cv::resizeWindow("识别结果", 700, 650);
+    // cv::resizeWindow("种子和边界", 600, 600);
+    // cv::createTrackbar("主体饱和度下限", "识别结果", &主体饱和度下限, 255);
+    // cv::createTrackbar("主体亮度下限", "识别结果", &主体亮度下限, 255);
+    // cv::createTrackbar("字幕饱和度下限", "识别结果", &字幕饱和度下限, 255);
+    // cv::createTrackbar("字幕光流", "识别结果", &光流开关, 1);
+    // cv::createTrackbar("静止阈值十倍", "识别结果", &静止阈值十倍, 30);
+    // cv::createTrackbar("闭运算半径", "识别结果", &闭运算半径, 8);
+    // cv::createTrackbar("地面梯度阈值", "识别结果", &地面梯度阈值, 100);
+    // cv::createTrackbar("主体种子百分比", "识别结果", &主体种子百分比, 99);
+    // cv::createTrackbar("倒影种子百分比", "识别结果", &倒影种子百分比, 99);
+    // cv::createTrackbar("头部色相上限", "区域调参", &头部色相上限, 179);
+    // cv::createTrackbar("头部饱和度下限", "区域调参", &头部饱和度下限, 255);
+    // cv::createTrackbar("头部亮度下限", "区域调参", &头部亮度下限, 255);
+    // cv::createTrackbar("头部高度百分比", "区域调参", &头部高度百分比, 65);
+    // cv::createTrackbar("头部闭运算尺寸", "区域调参", &头部闭运算尺寸, 41);
+    // cv::namedWindow("右眼", cv::WINDOW_NORMAL);
+    // cv::resizeWindow("右眼", 420, 180);
+    // cv::createTrackbar("右眼色相上限", "右眼", &右眼色相上限, 179);
+    // cv::createTrackbar("右眼饱和度下限", "右眼", &右眼饱和度下限, 255);
+    // cv::createTrackbar("右眼亮度下限", "右眼", &右眼亮度下限, 255);
+    // cv::createTrackbar("右眼凸包修补尺寸", "右眼", &右眼凸包修补尺寸, 61);
+    // cv::createTrackbar("黑线亮度下限", "区域调参", &黑线亮度下限, 255);
 
-    // Space 暂停/继续，暂停期间也重新计算当前帧。
+    // 空格键暂停或继续，暂停期间也重新计算当前帧。
     cv::Mat 当前帧;
     bool 暂停 = false;
     std::deque<cv::Mat> 历史帧队列;
@@ -271,9 +271,9 @@ int main()
     while (true)
     {
         图像 = 当前帧.clone();
-        cv::cvtColor(图像, 色相饱和度亮度图, cv::COLOR_BGR2HSV);
+        cv::cvtColor(图像, hsv, cv::COLOR_BGR2HSV);
         cv::inRange(
-            色相饱和度亮度图,
+            hsv,
             cv::Scalar(0, 主体饱和度下限, 主体亮度下限),
             cv::Scalar(45, 255, 255),
             掩码);
@@ -286,7 +286,7 @@ int main()
             int 右边界 = int(图像.cols * 0.30);
             cv::Rect 字幕范围(0, 上边界, 右边界, 下边界 - 上边界);
             cv::Mat 字幕掩码;
-            cv::inRange(色相饱和度亮度图(字幕范围),
+            cv::inRange(hsv(字幕范围),
                         cv::Scalar(0, std::max(主体饱和度下限, 字幕饱和度下限), 主体亮度下限),
                         cv::Scalar(45, 255, 255), 字幕掩码);
             cv::Mat 字幕结构元素 = cv::getStructuringElement(
@@ -322,11 +322,11 @@ int main()
         int 地面线位置 = 搜索起始行 + 峰值坐标.y;
 
         // 头部和地面
-        分块修补(图像, 色相饱和度亮度图, 掩码, 头部色相上限, 头部饱和度下限, 头部亮度下限,
+        分块修补(图像, hsv, 掩码, 头部色相上限, 头部饱和度下限, 头部亮度下限,
                       头部高度百分比, 头部闭运算尺寸, 右眼色相上限, 右眼饱和度下限, 右眼亮度下限,
                       右眼凸包修补尺寸, 黑线亮度下限, 地面梯度阈值, 地面线位置, 梯度峰值);
-        // cv::imshow("Region controls", 掩码);
-        // cv::imshow("Right eye", 掩码);
+        // cv::imshow("区域调参", 掩码);
+        // cv::imshow("右眼", 掩码);
 
         // 光流
         if (光流开关 && 历史帧队列.size() == 4)
@@ -361,7 +361,7 @@ int main()
             // 分水岭
             int 主体种子位置 = std::max(81, std::min(97, 主体种子百分比));
             int 倒影种子位置 = std::max(主体种子位置 + 1, 倒影种子百分比);
-            去除倒影(灰度图像, 色相饱和度亮度图, 掩码, 外接矩形, 调试图, 地面线位置, 梯度峰值,
+            去除倒影(灰度图像, hsv, 掩码, 外接矩形, 调试图, 地面线位置, 梯度峰值,
                          地面梯度阈值, 主体种子位置, 倒影种子位置);
         }
 
@@ -390,8 +390,8 @@ int main()
                              cv::Scalar(0, 0, 255), 2);
 
         // 显示视频
-        cv::imshow("Video", 图像);
-        // cv::imshow("Seeds and boundaries", 调试图);
+        cv::imshow("识别结果", 图像);
+        // cv::imshow("种子和边界", 调试图);
         int 按键 = cv::waitKey(16);
         if (按键 == 'q' || 按键 == 27) break;
         if (按键 == ' ') 暂停 = !暂停;
@@ -415,9 +415,9 @@ int main()
         }
     }
     视频.release();
-    cv::destroyWindow("Video");
-    // cv::destroyWindow("Seeds and boundaries");
-    // cv::destroyWindow("Region controls");
-    // cv::destroyWindow("Right eye");
+    cv::destroyWindow("识别结果");
+    // cv::destroyWindow("种子和边界");
+    // cv::destroyWindow("区域调参");
+    // cv::destroyWindow("右眼");
     return 0;
 }
