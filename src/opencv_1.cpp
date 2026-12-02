@@ -117,10 +117,10 @@ void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &m
 
     // 头部 HSV
     int LeftforHeadProcess = std::max(0, Rectangle.x - 12);
-    int SubtitleRight = std::min(ImageWidth, Rectangle.x + Rectangle.width + 12);
-    int SubtitleTop = std::max(0, Rectangle.y - 12);
-    int SubtitleBottom = std::min(ImageHeight, Rectangle.y + Rectangle.height * HeadHeightPercent / 100);
-    cv::Rect HeadRegion(LeftforHeadProcess, SubtitleTop, SubtitleRight - LeftforHeadProcess, SubtitleBottom - SubtitleTop);
+    int HeadRight = std::min(ImageWidth, Rectangle.x + Rectangle.width + 12);
+    int HeadTop = std::max(0, Rectangle.y - 12);
+    int HeadBottom = std::min(ImageHeight, Rectangle.y + Rectangle.height * HeadHeightPercent / 100);
+    cv::Rect HeadRegion(LeftforHeadProcess, HeadTop, HeadRight - LeftforHeadProcess, HeadBottom - HeadTop);
     cv::Mat TargetRegion = mask(HeadRegion);
     cv::Mat ExtendRegion, HeadMask;
     cv::dilate(TargetRegion.clone(), ExtendRegion, cv::getStructuringElement(
