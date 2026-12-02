@@ -3,6 +3,8 @@
 #include <vector>
 #include <algorithm>
 
+// main之前先写对应算法
+
 // Sobel 边缘检测
 cv::Mat CalculateRowGradient(const cv::Mat &SideImage)
 {
@@ -25,18 +27,21 @@ void RemoveShadow(cv::Mat &GrayImage, cv::Mat &HSVImage, cv::Mat &mask,
     cv::putText(TestImage, cv::format("floor %.1f | %s", MaxGradient, FullBody ? "wide" : "close-up"),
                 cv::Point(12, 40), cv::FONT_HERSHEY_SIMPLEX, 0.8,
                 cv::Scalar(0, 255, 255), 2);
-    if (!FullBody) return;
+    if (!FullBody)
+        return;
 
-    // 分水岭标记：1 背景，2 主体，3 倒影，0 未知。
+    // 分水岭标记：1 背景，2 主体，3 倒影
     int Top = BodyEnd - 8;
     int StartRow = BodyEnd - Top;
     int EndRow = ShadowStart - Top;
+    // 处理对应的行范围
     cv::Mat Watershed = mask.rowRange(Top, ImageHeight);
     cv::Mat Markers(Watershed.size(), CV_32SC1, cv::Scalar(1));
     Markers.setTo(0, Watershed);
     Markers.rowRange(0, StartRow).setTo(2, Watershed.rowRange(0, StartRow));
     Markers.rowRange(EndRow, Watershed.rows).setTo(3, Watershed.rowRange(EndRow, Watershed.rows));
-    if (!cv::countNonZero(Markers == 2) || !cv::countNonZero(Markers == 3)) return;
+    if (!cv::countNonZero(Markers == 2) || !cv::countNonZero(Markers == 3))
+        return;
 
     cv::Mat TestforWash = TestImage.rowRange(Top, ImageHeight);
     TestforWash.setTo(cv::Scalar(0, 200, 0), Markers == 2);
@@ -47,8 +52,7 @@ void RemoveShadow(cv::Mat &GrayImage, cv::Mat &HSVImage, cv::Mat &mask,
     cv::extractChannel(HSVImage, SImage, 1);
     cv::extractChannel(HSVImage, VImage, 2);
     std::vector<cv::Mat> Channels = {
-        SImage.rowRange(Top, ImageHeight), VImage.rowRange(Top, ImageHeight), GrayImage.rowRange(Top, ImageHeight)
-    };
+        SImage.rowRange(Top, ImageHeight), VImage.rowRange(Top, ImageHeight), GrayImage.rowRange(Top, ImageHeight)};
     cv::merge(Channels, FeatureImage);
     cv::GaussianBlur(FeatureImage, FeatureImage, cv::Size(3, 3), 0);
     cv::watershed(FeatureImage, Markers);
@@ -59,9 +63,9 @@ void RemoveShadow(cv::Mat &GrayImage, cv::Mat &HSVImage, cv::Mat &mask,
     TestforWash.setTo(cv::Scalar(0, 0, 255), Boundary);
 }
 
-// 稠密光流
+// 去除字幕，使用光流法
 void RemoveSubtitle(const cv::Mat &FrameNow, const cv::Mat &FramePrevious,
-                          cv::Mat &mask, double ThresholdforStatic)
+                    cv::Mat &mask, double ThresholdforStatic)
 {
     int ImageHeight = FrameNow.rows, ImageWidth = FrameNow.cols;
     int SubtitleTop = int(ImageHeight * 0.80), SubtitleBottom = int(ImageHeight * 0.96), SubtitleRight = int(ImageWidth * 0.30);
@@ -75,7 +79,7 @@ void RemoveSubtitle(const cv::Mat &FrameNow, const cv::Mat &FramePrevious,
     cv::cvtColor(FramePrevious(ExtendRegion), PreviousGrayImage, cv::COLOR_BGR2GRAY);
     // 计算光流
     cv::calcOpticalFlowFarneback(NowGrayImage, PreviousGrayImage, Flow,
-                               0.5, 3, 15, 3, 5, 1.2, 0);//pdf默认参数
+                                 0.5, 3, 15, 3, 5, 1.2, 0); // pdf抄的默认参数
     std::vector<cv::Mat> FlowComponents;
     cv::split(Flow, FlowComponents);
     cv::Mat MotionImage;
@@ -85,7 +89,7 @@ void RemoveSubtitle(const cv::Mat &FrameNow, const cv::Mat &FramePrevious,
     // 开运算去除凸起
     cv::Mat OpenResult, ProbableRegion;
     cv::morphologyEx(mask, OpenResult, cv::MORPH_OPEN,
-                    cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 31)));
+                     cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 31)));
     cv::subtract(mask(SubtitleRegion), OpenResult(SubtitleRegion), ProbableRegion);
     cv::Mat MovingRegion = LocalMotion > 2.0;
     cv::dilate(MovingRegion, MovingRegion,
@@ -98,24 +102,27 @@ void RemoveSubtitle(const cv::Mat &FrameNow, const cv::Mat &FramePrevious,
     TargetRegion.setTo(0, DeleteRegion);
 }
 
-// 头部和地面分块处理
+// 头部和地面分块处理，处理眼睛和地面黑线导致的识别问题，简称细节处理
 void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &mask,
-                   int HeadHmax, int HeadSmin, int HeadVmin, int HeadHeightPercent,
-                   int HeadCloseSize, int RightEyeHmax, int RightEyeSmin, int RightEyeVmin,
-                   int RightEyeHullRegionSize, int FloorLineVmin,
-                   int FloorThreshold, int Floor_y, double MaxGradient)
+                    int HeadHmax, int HeadSmin, int HeadVmin, int HeadHeightPercent,
+                    int HeadCloseSize, int RightEyeHmax, int RightEyeSmin, int RightEyeVmin,
+                    int RightEyeHullRegionSize, int FloorLineVmin,
+                    int FloorThreshold, int Floor_y, double MaxGradient)
 {
     std::vector<std::vector<cv::Point>> InitialContour;
     cv::findContours(mask, InitialContour, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    if (InitialContour.empty()) return;
+    if (InitialContour.empty())
+        return;
     int MaxAreaContourIndex = 0;
     for (int Index = 1; Index < InitialContour.size(); Index++)
-        if (cv::contourArea(InitialContour[Index]) > cv::contourArea(InitialContour[MaxAreaContourIndex])) MaxAreaContourIndex = Index;
-    if (cv::contourArea(InitialContour[MaxAreaContourIndex]) <= mask.total() * 0.01) return;
+        if (cv::contourArea(InitialContour[Index]) > cv::contourArea(InitialContour[MaxAreaContourIndex]))
+            MaxAreaContourIndex = Index;
+    if (cv::contourArea(InitialContour[MaxAreaContourIndex]) <= mask.total() * 0.01)
+        return;
     cv::Rect Rectangle = cv::boundingRect(InitialContour[MaxAreaContourIndex]);
     int ImageHeight = FrameNow.rows, ImageWidth = FrameNow.cols;
 
-    // 头部 HSV
+    // 头部HSV
     int LeftforHeadProcess = std::max(0, Rectangle.x - 12);
     int HeadRight = std::min(ImageWidth, Rectangle.x + Rectangle.width + 12);
     int HeadTop = std::max(0, Rectangle.y - 12);
@@ -123,19 +130,17 @@ void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &m
     cv::Rect HeadRegion(LeftforHeadProcess, HeadTop, HeadRight - LeftforHeadProcess, HeadBottom - HeadTop);
     cv::Mat TargetRegion = mask(HeadRegion);
     cv::Mat ExtendRegion, HeadMask;
-    cv::dilate(TargetRegion.clone(), ExtendRegion, cv::getStructuringElement(
-        cv::MORPH_RECT, cv::Size(25, 25)));
+    cv::dilate(TargetRegion.clone(), ExtendRegion, cv::getStructuringElement(cv::MORPH_RECT, cv::Size(25, 25)));
     cv::inRange(HSVImage(HeadRegion), cv::Scalar(0, HeadSmin, HeadVmin),
                 cv::Scalar(HeadHmax, 255, 255), HeadMask);
     cv::bitwise_and(HeadMask, ExtendRegion, HeadMask);
-    // 特写右眼 HSV
+    // 奶蛙放大时右眼HSV
     bool FullScreen = Rectangle.width > ImageWidth * 0.55 && Rectangle.y + Rectangle.height > ImageHeight * 0.98;
     int MiddleColumnToPierce = Rectangle.x + Rectangle.width / 2 - HeadRegion.x;
     if (FullScreen)
     {
         cv::Mat RightEyeExtendRegion, RightEyeMask;
-        cv::dilate(TargetRegion.clone(), RightEyeExtendRegion, cv::getStructuringElement(
-            cv::MORPH_ELLIPSE, cv::Size(61, 61)));
+        cv::dilate(TargetRegion.clone(), RightEyeExtendRegion, cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(61, 61)));
         cv::inRange(HSVImage(HeadRegion), cv::Scalar(0, RightEyeSmin, RightEyeVmin),
                     cv::Scalar(RightEyeHmax, 255, 255), RightEyeMask);
         cv::bitwise_and(RightEyeMask, RightEyeExtendRegion, RightEyeMask);
@@ -146,12 +151,12 @@ void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &m
     cv::bitwise_or(TargetRegion, HeadMask, TargetRegion);
     cv::Mat RepairMask;
     cv::morphologyEx(TargetRegion.clone(), RepairMask, cv::MORPH_CLOSE,
-        cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7)));
+                     cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7)));
     // 闭运算
     int KernelSize = 2 * (HeadCloseSize / 2) + 1;
     cv::morphologyEx(RepairMask, RepairMask, cv::MORPH_CLOSE,
-        cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(KernelSize, KernelSize)),
-        cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
+                     cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(KernelSize, KernelSize)),
+                     cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
     // 全身镜头右半头部保留 HSV 结果，不做头部闭运算
     if (!FullScreen)
     {
@@ -159,7 +164,7 @@ void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &m
         TargetRegion.colRange(MiddleColumnToPierce, HeadRegion.width).copyTo(RightRegion);
     }
 
-    // 凸包
+    // 眼睛凸包处理
     int EyeBottom = std::min(HeadRegion.height, Rectangle.y - HeadRegion.y + Rectangle.height / 4);
     if (FullScreen)
     {
@@ -172,7 +177,8 @@ void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &m
             int MaxAreaEyeContourIndex = 0;
             for (int Index = 1; Index < EyeContour.size(); Index++)
                 if (cv::contourArea(EyeContour[Index]) >
-                    cv::contourArea(EyeContour[MaxAreaEyeContourIndex])) MaxAreaEyeContourIndex = Index;
+                    cv::contourArea(EyeContour[MaxAreaEyeContourIndex]))
+                    MaxAreaEyeContourIndex = Index;
             std::vector<cv::Point> Hull;
             cv::convexHull(EyeContour[MaxAreaEyeContourIndex], Hull);
             cv::Mat HullMask = cv::Mat::zeros(EyeRegion.size(), CV_8UC1);
@@ -180,17 +186,17 @@ void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &m
             cv::drawContours(HullMask, HullVector, 0, cv::Scalar(255), cv::FILLED);
             int KernelSize = 2 * (RightEyeHullRegionSize / 2) + 1;
             cv::Mat LocalRepairRegion;
-            cv::dilate(EyeRegion.clone(), LocalRepairRegion, cv::getStructuringElement(
-                cv::MORPH_ELLIPSE, cv::Size(KernelSize, KernelSize)));
+            cv::dilate(EyeRegion.clone(), LocalRepairRegion, cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(KernelSize, KernelSize)));
             cv::bitwise_and(HullMask, LocalRepairRegion, HullMask);
             cv::bitwise_or(EyeRegion, HullMask, EyeRegion);
         }
     }
     RepairMask.copyTo(TargetRegion);
 
-    // 地面黑线：单独 HSV 筛选，不做开闭运算
+    // 地面黑线HSV
     if (FloorLineVmin == 0 || MaxGradient < FloorThreshold ||
-        Floor_y <= Rectangle.y || Floor_y >= Rectangle.y + Rectangle.height) return;
+        Floor_y <= Rectangle.y || Floor_y >= Rectangle.y + Rectangle.height)
+        return;
     int StartRow = std::max(0, Floor_y - 25), EndRow = std::min(ImageHeight, Floor_y + 26);
     cv::Mat FloorLineRegion = mask.rowRange(StartRow, EndRow);
     cv::inRange(HSVImage.rowRange(StartRow, EndRow), cv::Scalar(0, 40, FloorLineVmin),
@@ -214,9 +220,9 @@ int main()
         return -1;
     }
 
-    // 调参
+    // 调参，包括HSV阈值、闭运算半径、字幕区域、静止阈值、头部区域参数、右眼区域参数、地面黑线参数等
     int BodySmin = 25, BodyVmin = 20, CloseRadius = 2;
-    int SubtitleSmin = 75; // 0 关闭字幕区域的独立处理
+    int SubtitleSmin = 75;
     int StaticThreshold10 = 8;
     int HeadHmax = 85, HeadSmin = 25, HeadVmin = 10, HeadHeightPercent = 40;
     int HeadCloseSize = 9;
@@ -256,6 +262,7 @@ int main()
     // 逐帧读取视频
     while (NaiWaVideo.read(FrameNow))
     {
+        // 大体轮廓处理
         Image = FrameNow.clone();
         cv::cvtColor(Image, HSVImage, cv::COLOR_BGR2HSV);
         cv::inRange(
@@ -264,7 +271,7 @@ int main()
             cv::Scalar(45, 255, 255),
             mask);
 
-        // 字幕区域
+        // 字幕区域划分并处理
         if (SubtitleSmin > 0)
         {
             int SubtitleTop = int(Image.rows * 0.80);
@@ -282,7 +289,7 @@ int main()
             SubtitleMask.copyTo(TargetRegion);
         }
 
-        // 开运算和闭运算
+        // 开运算和闭运算处理掩膜
         cv::Mat Kernel = cv::getStructuringElement(
             cv::MORPH_RECT, cv::Size(3, 3));
         cv::morphologyEx(mask, mask, cv::MORPH_OPEN, Kernel);
@@ -291,7 +298,7 @@ int main()
             cv::MORPH_RECT, cv::Size(KernelSize, KernelSize));
         cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, Kernel);
 
-        // Sobel 检测地面横线
+        // Sobel检测地面横线
         cv::cvtColor(Image, GrayImage, cv::COLOR_BGR2GRAY);
         int SideWidth = Image.cols * 0.15;
         cv::Mat LeftGradient = CalculateRowGradient(GrayImage.colRange(0, SideWidth));
@@ -304,18 +311,18 @@ int main()
         cv::minMaxLoc(Gradient.rowRange(SearchStart, SearchEnd), nullptr, &MaxGradient, nullptr, &MaxGradientPoint);
         int Floor_y = SearchStart + MaxGradientPoint.y;
 
-        // 头部和地面
+        // 头部和地面细节处理api
         ProcessDetails(Image, HSVImage, mask, HeadHmax, HeadSmin, HeadVmin,
-                      HeadHeightPercent, HeadCloseSize, RightEyeHmax, RightEyeSmin, RightEyeVmin,
-                      RightEyeHullRegionSize, FloorLineVmin, FloorThreshold, Floor_y, MaxGradient);
+                       HeadHeightPercent, HeadCloseSize, RightEyeHmax, RightEyeSmin, RightEyeVmin,
+                       RightEyeHullRegionSize, FloorLineVmin, FloorThreshold, Floor_y, MaxGradient);
         // cv::imshow("区域调参", mask);
         // cv::imshow("右眼", mask);
 
-        // 光流
+        // 光流处理api,删除静态区域
         if (FrameQueue.size() == 4)
             RemoveSubtitle(FrameNow, FrameQueue.front(), mask, StaticThreshold10 / 10.0);
 
-        // 轮廓
+        // 轮廓检测
         cv::findContours(
             mask,
             Contours,
@@ -341,7 +348,7 @@ int main()
             cv::drawContours(mask, Contours, MaxAreaContourIndex, cv::Scalar(255), cv::FILLED);
             cv::Rect Rectangle = cv::boundingRect(Contours[MaxAreaContourIndex]);
 
-            // 分水岭
+            // 分水岭处理
             int LegSeed = std::max(81, std::min(97, LegPercent));
             int ShadowSeed = std::max(LegSeed + 1, ShadowPercent);
             RemoveShadow(GrayImage, HSVImage, mask, Rectangle, TestImage, Floor_y, MaxGradient,
@@ -375,10 +382,12 @@ int main()
         // 显示视频
         cv::imshow("识别结果", Image);
         // cv::imshow("种子和边界", 调试图);
-        if (cv::waitKey(16) == 'q') break;
-
+        if (cv::waitKey(16.66) == 'q')
+            break;
+        // 光流保留最近4帧
         FrameQueue.push_back(FrameNow.clone());
-        if (FrameQueue.size() > 4) FrameQueue.erase(FrameQueue.begin());
+        if (FrameQueue.size() > 4)
+            FrameQueue.erase(FrameQueue.begin());
     }
     NaiWaVideo.release();
     cv::destroyWindow("识别结果");
