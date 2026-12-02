@@ -385,7 +385,7 @@ int main()
         // 显示视频
         cv::imshow("识别结果", Image);
         // cv::imshow("种子和边界", 调试图);
-        if (cv::waitKey(16.66) == 'q')
+        if (cv::waitKey(12) == 'q')//正常应该是16.66,但处理需要时间，稍微调快了流速
             break;
         // 光流保留最近4帧
         FrameQueue.push_back(FrameNow.clone());
