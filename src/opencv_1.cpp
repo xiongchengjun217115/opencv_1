@@ -262,6 +262,13 @@ int main()
     cv::Mat FrameNow;
     std::vector<cv::Mat> FrameQueue;
 
+    cv::VideoWriter ResultVideo(
+    "result.mp4",
+    cv::VideoWriter::fourcc('m', 'p', '4', 'v'),
+    NaiWaVideo.get(cv::CAP_PROP_FPS),
+    cv::Size(
+        NaiWaVideo.get(cv::CAP_PROP_FRAME_WIDTH),
+        NaiWaVideo.get(cv::CAP_PROP_FRAME_HEIGHT)));
     // 逐帧读取视频
     while (NaiWaVideo.read(FrameNow))
     {
@@ -382,6 +389,7 @@ int main()
             cv::drawContours(Image, Contours, MaxAreaContourIndex,
                              cv::Scalar(0, 0, 255), 2);
 
+        ResultVideo.write(Image);
         // 显示视频
         cv::imshow("识别结果", Image);
         // cv::imshow("种子和边界", 调试图);
@@ -392,6 +400,7 @@ int main()
         if (FrameQueue.size() > 4)
             FrameQueue.erase(FrameQueue.begin());
     }
+    ResultVideo.release();
     NaiWaVideo.release();
     cv::destroyWindow("识别结果");
     // cv::destroyWindow("种子和边界");
