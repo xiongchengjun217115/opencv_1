@@ -1,7 +1,11 @@
 #!/bin/bash
+set -e
 
-cd "$(dirname "$0")" || exit 1
+cd "$(dirname "$0")"
 
 git add .
-git commit -m "$(date '+%Y-%m-%d %H:%M:%S')"
-git push
+if ! git diff --cached --quiet; then
+    git commit -m "$(date '+%Y-%m-%d %H:%M:%S')"
+fi
+git pull --rebase --autostash origin main
+git push origin main
