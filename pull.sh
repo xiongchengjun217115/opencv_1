@@ -1,5 +1,6 @@
 #!/bin/bash
+set -e
 
-cd "$(dirname "$0")" || exit 1
+cd "$(dirname "$0")"
 
-git pull origin main
+git pull --rebase --autostash origin main
