@@ -234,32 +234,32 @@ int main()
     int seam_v = 80;
     int floor_strength = 30, body_seed = 90, reflection_seed = 95;
     cv::namedWindow("Video", cv::WINDOW_NORMAL);
-    cv::namedWindow("Seeds and boundaries", cv::WINDOW_NORMAL);
-    cv::namedWindow("Region controls", cv::WINDOW_NORMAL);
-    cv::resizeWindow("Region controls", 420, 300);
+    // cv::namedWindow("Seeds and boundaries", cv::WINDOW_NORMAL);
+    // cv::namedWindow("Region controls", cv::WINDOW_NORMAL);
+    // cv::resizeWindow("Region controls", 420, 300);
     cv::resizeWindow("Video", 700, 650);
-    cv::resizeWindow("Seeds and boundaries", 600, 600);
-    cv::createTrackbar("S min", "Video", &smin, 255);
-    cv::createTrackbar("V min", "Video", &vmin, 255);
-    cv::createTrackbar("Subtitle S min", "Video", &subtitle_s, 255);
-    cv::createTrackbar("Subtitle flow", "Video", &flow_enabled, 1);
-    cv::createTrackbar("Static x10", "Video", &flow_static, 30);
-    cv::createTrackbar("Close radius", "Video", &close_radius, 8);
-    cv::createTrackbar("Floor strength", "Video", &floor_strength, 100);
-    cv::createTrackbar("Body seed %", "Video", &body_seed, 99);
-    cv::createTrackbar("Reflection seed %", "Video", &reflection_seed, 99);
-    cv::createTrackbar("Head H max", "Region controls", &head_h, 179);
-    cv::createTrackbar("Head S min", "Region controls", &head_s, 255);
-    cv::createTrackbar("Head V min", "Region controls", &head_v, 255);
-    cv::createTrackbar("Head height %", "Region controls", &head_percent, 65);
-    cv::createTrackbar("Head close", "Region controls", &head_close, 41);
-    cv::namedWindow("Right eye", cv::WINDOW_NORMAL);
-    cv::resizeWindow("Right eye", 420, 180);
-    cv::createTrackbar("Right H max", "Right eye", &right_h, 179);
-    cv::createTrackbar("Right S min", "Right eye", &right_s, 255);
-    cv::createTrackbar("Right V min", "Right eye", &right_v, 255);
-    cv::createTrackbar("Right hull", "Right eye", &right_hull, 61);
-    cv::createTrackbar("Seam V min", "Region controls", &seam_v, 255);
+    // cv::resizeWindow("Seeds and boundaries", 600, 600);
+    // cv::createTrackbar("S min", "Video", &smin, 255);
+    // cv::createTrackbar("V min", "Video", &vmin, 255);
+    // cv::createTrackbar("Subtitle S min", "Video", &subtitle_s, 255);
+    // cv::createTrackbar("Subtitle flow", "Video", &flow_enabled, 1);
+    // cv::createTrackbar("Static x10", "Video", &flow_static, 30);
+    // cv::createTrackbar("Close radius", "Video", &close_radius, 8);
+    // cv::createTrackbar("Floor strength", "Video", &floor_strength, 100);
+    // cv::createTrackbar("Body seed %", "Video", &body_seed, 99);
+    // cv::createTrackbar("Reflection seed %", "Video", &reflection_seed, 99);
+    // cv::createTrackbar("Head H max", "Region controls", &head_h, 179);
+    // cv::createTrackbar("Head S min", "Region controls", &head_s, 255);
+    // cv::createTrackbar("Head V min", "Region controls", &head_v, 255);
+    // cv::createTrackbar("Head height %", "Region controls", &head_percent, 65);
+    // cv::createTrackbar("Head close", "Region controls", &head_close, 41);
+    // cv::namedWindow("Right eye", cv::WINDOW_NORMAL);
+    // cv::resizeWindow("Right eye", 420, 180);
+    // cv::createTrackbar("Right H max", "Right eye", &right_h, 179);
+    // cv::createTrackbar("Right S min", "Right eye", &right_s, 255);
+    // cv::createTrackbar("Right V min", "Right eye", &right_v, 255);
+    // cv::createTrackbar("Right hull", "Right eye", &right_hull, 61);
+    // cv::createTrackbar("Seam V min", "Region controls", &seam_v, 255);
 
     // Space 暂停/继续，暂停期间也重新计算当前帧。
     cv::Mat frame;
@@ -325,8 +325,8 @@ int main()
         repairRegions(img, hsv_img, mask, head_h, head_s, head_v,
                       head_percent, head_close, right_h, right_s, right_v,
                       right_hull, seam_v, floor_strength, seam, peak);
-        cv::imshow("Region controls", mask);
-        cv::imshow("Right eye", mask);
+        // cv::imshow("Region controls", mask);
+        // cv::imshow("Right eye", mask);
 
         // 光流
         if (flow_enabled && history.size() == 4)
@@ -391,7 +391,7 @@ int main()
 
         // 显示视频
         cv::imshow("Video", img);
-        cv::imshow("Seeds and boundaries", debug);
+        // cv::imshow("Seeds and boundaries", debug);
         int key = cv::waitKey(16);
         if (key == 'q' || key == 27) break;
         if (key == ' ') paused = !paused;
@@ -416,8 +416,8 @@ int main()
     }
     cap.release();
     cv::destroyWindow("Video");
-    cv::destroyWindow("Seeds and boundaries");
-    cv::destroyWindow("Region controls");
-    cv::destroyWindow("Right eye");
+    // cv::destroyWindow("Seeds and boundaries");
+    // cv::destroyWindow("Region controls");
+    // cv::destroyWindow("Right eye");
     return 0;
 }
