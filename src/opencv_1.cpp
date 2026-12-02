@@ -116,94 +116,85 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &HSV图, cv::Mat &mask
     int 图像高度 = 当前帧.rows, 图像宽度 = 当前帧.cols;
 
     // 头部 HSV
-    if (头部高度百分比 > 0)
+    int 左边界 = std::max(0, 外接矩形.x - 12);
+    int 右边界 = std::min(图像宽度, 外接矩形.x + 外接矩形.width + 12);
+    int 上边界 = std::max(0, 外接矩形.y - 12);
+    int 下边界 = std::min(图像高度, 外接矩形.y + 外接矩形.height * 头部高度百分比 / 100);
+    cv::Rect 头部区域(左边界, 上边界, 右边界 - 左边界, 下边界 - 上边界);
+    cv::Mat 待处理区域 = mask(头部区域);
+    cv::Mat 邻近区域, 头部mask;
+    cv::dilate(待处理区域.clone(), 邻近区域, cv::getStructuringElement(
+        cv::MORPH_RECT, cv::Size(25, 25)));
+    cv::inRange(HSV图(头部区域), cv::Scalar(0, 头部S下限, 头部V下限),
+                cv::Scalar(头部H上限, 255, 255), 头部mask);
+    cv::bitwise_and(头部mask, 邻近区域, 头部mask);
+    // 特写右眼 HSV
+    bool 特写镜头 = 外接矩形.width > 图像宽度 * 0.55 && 外接矩形.y + 外接矩形.height > 图像高度 * 0.98;
+    int 中间列 = 外接矩形.x + 外接矩形.width / 2 - 头部区域.x;
+    if (特写镜头)
     {
-        int 左边界 = std::max(0, 外接矩形.x - 12);
-        int 右边界 = std::min(图像宽度, 外接矩形.x + 外接矩形.width + 12);
-        int 上边界 = std::max(0, 外接矩形.y - 12);
-        int 下边界 = std::min(图像高度, 外接矩形.y + 外接矩形.height * 头部高度百分比 / 100);
-        if (右边界 > 左边界 && 下边界 > 上边界)
-        {
-            cv::Rect 头部区域(左边界, 上边界, 右边界 - 左边界, 下边界 - 上边界);
-            cv::Mat 待处理区域 = mask(头部区域);
-            cv::Mat 邻近区域, 头部mask;
-            cv::dilate(待处理区域.clone(), 邻近区域, cv::getStructuringElement(
-                cv::MORPH_RECT, cv::Size(25, 25)));
-            cv::inRange(HSV图(头部区域), cv::Scalar(0, 头部S下限, 头部V下限),
-                        cv::Scalar(头部H上限, 255, 255), 头部mask);
-            cv::bitwise_and(头部mask, 邻近区域, 头部mask);
-            // 特写右眼 HSV
-            bool 特写镜头 = 外接矩形.width > 图像宽度 * 0.55 && 外接矩形.y + 外接矩形.height > 图像高度 * 0.98;
-            int 中间列 = std::max(0, std::min(头部区域.width, 外接矩形.x + 外接矩形.width / 2 - 头部区域.x));
-            if (特写镜头 && 中间列 < 头部区域.width)
-            {
-                cv::Mat 右眼邻近区域, 右眼mask;
-                cv::dilate(待处理区域.clone(), 右眼邻近区域, cv::getStructuringElement(
-                    cv::MORPH_ELLIPSE, cv::Size(61, 61)));
-                cv::inRange(HSV图(头部区域), cv::Scalar(0, 右眼S下限, 右眼V下限),
-                            cv::Scalar(右眼H上限, 255, 255), 右眼mask);
-                cv::bitwise_and(右眼mask, 右眼邻近区域, 右眼mask);
-                cv::Mat 右半头部mask = 头部mask.colRange(中间列, 头部区域.width);
-                cv::bitwise_or(右半头部mask, 右眼mask.colRange(中间列, 头部区域.width),
-                               右半头部mask);
-            }
-            cv::bitwise_or(待处理区域, 头部mask, 待处理区域);
-            cv::Mat 修补结果;
-            cv::morphologyEx(待处理区域.clone(), 修补结果, cv::MORPH_CLOSE,
-                cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7)));
-            // 闭运算
-            if (头部闭运算尺寸 > 0)
-            {
-                int 核尺寸 = 2 * (头部闭运算尺寸 / 2) + 1;
-                cv::morphologyEx(修补结果, 修补结果, cv::MORPH_CLOSE,
-                    cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(核尺寸, 核尺寸)),
-                    cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
-            }
-            // 全身镜头右半头部保留 HSV 结果，不做头部闭运算
-            if (!特写镜头)
-            {
-                cv::Mat 右半区域 = 修补结果.colRange(中间列, 头部区域.width);
-                待处理区域.colRange(中间列, 头部区域.width).copyTo(右半区域);
-            }
+        cv::Mat 右眼邻近区域, 右眼mask;
+        cv::dilate(待处理区域.clone(), 右眼邻近区域, cv::getStructuringElement(
+            cv::MORPH_ELLIPSE, cv::Size(61, 61)));
+        cv::inRange(HSV图(头部区域), cv::Scalar(0, 右眼S下限, 右眼V下限),
+                    cv::Scalar(右眼H上限, 255, 255), 右眼mask);
+        cv::bitwise_and(右眼mask, 右眼邻近区域, 右眼mask);
+        cv::Mat 右半头部mask = 头部mask.colRange(中间列, 头部区域.width);
+        cv::bitwise_or(右半头部mask, 右眼mask.colRange(中间列, 头部区域.width),
+                       右半头部mask);
+    }
+    cv::bitwise_or(待处理区域, 头部mask, 待处理区域);
+    cv::Mat 修补结果;
+    cv::morphologyEx(待处理区域.clone(), 修补结果, cv::MORPH_CLOSE,
+        cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7)));
+    // 闭运算
+    int 核尺寸 = 2 * (头部闭运算尺寸 / 2) + 1;
+    cv::morphologyEx(修补结果, 修补结果, cv::MORPH_CLOSE,
+        cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(核尺寸, 核尺寸)),
+        cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
+    // 全身镜头右半头部保留 HSV 结果，不做头部闭运算
+    if (!特写镜头)
+    {
+        cv::Mat 右半区域 = 修补结果.colRange(中间列, 头部区域.width);
+        待处理区域.colRange(中间列, 头部区域.width).copyTo(右半区域);
+    }
 
-            // 凸包
-            int 眼部下边界 = std::min(头部区域.height, 外接矩形.y - 头部区域.y + 外接矩形.height / 4);
-            if (特写镜头 && 右眼凸包修补尺寸 > 0 && 中间列 < 头部区域.width && 眼部下边界 > 0)
-            {
-                cv::Mat 眼部区域 = 修补结果(cv::Rect(中间列, 0, 头部区域.width - 中间列, 眼部下边界));
-                std::vector<std::vector<cv::Point>> 眼部轮廓;
-                cv::findContours(眼部区域, 眼部轮廓, cv::RETR_EXTERNAL,
-                                 cv::CHAIN_APPROX_SIMPLE);
-                if (!眼部轮廓.empty())
-                {
-                    int 最大眼部轮廓序号 = 0;
-                    for (int 序号 = 1; 序号 < 眼部轮廓.size(); 序号++)
-                        if (cv::contourArea(眼部轮廓[序号]) >
-                            cv::contourArea(眼部轮廓[最大眼部轮廓序号])) 最大眼部轮廓序号 = 序号;
-                    std::vector<cv::Point> 凸包;
-                    cv::convexHull(眼部轮廓[最大眼部轮廓序号], 凸包);
-                    cv::Mat 凸包mask = cv::Mat::zeros(眼部区域.size(), CV_8UC1);
-                    std::vector<std::vector<cv::Point>> 凸包数组{凸包};
-                    cv::drawContours(凸包mask, 凸包数组, 0, cv::Scalar(255), cv::FILLED);
-                    int 核尺寸 = 2 * (右眼凸包修补尺寸 / 2) + 1;
-                    cv::Mat 局部邻域;
-                    cv::dilate(眼部区域.clone(), 局部邻域, cv::getStructuringElement(
-                        cv::MORPH_ELLIPSE, cv::Size(核尺寸, 核尺寸)));
-                    cv::bitwise_and(凸包mask, 局部邻域, 凸包mask);
-                    cv::bitwise_or(眼部区域, 凸包mask, 眼部区域);
-                }
-            }
-            修补结果.copyTo(待处理区域);
+    // 凸包
+    int 眼部下边界 = std::min(头部区域.height, 外接矩形.y - 头部区域.y + 外接矩形.height / 4);
+    if (特写镜头)
+    {
+        cv::Mat 眼部区域 = 修补结果(cv::Rect(中间列, 0, 头部区域.width - 中间列, 眼部下边界));
+        std::vector<std::vector<cv::Point>> 眼部轮廓;
+        cv::findContours(眼部区域, 眼部轮廓, cv::RETR_EXTERNAL,
+                         cv::CHAIN_APPROX_SIMPLE);
+        if (!眼部轮廓.empty())
+        {
+            int 最大眼部轮廓序号 = 0;
+            for (int 序号 = 1; 序号 < 眼部轮廓.size(); 序号++)
+                if (cv::contourArea(眼部轮廓[序号]) >
+                    cv::contourArea(眼部轮廓[最大眼部轮廓序号])) 最大眼部轮廓序号 = 序号;
+            std::vector<cv::Point> 凸包;
+            cv::convexHull(眼部轮廓[最大眼部轮廓序号], 凸包);
+            cv::Mat 凸包mask = cv::Mat::zeros(眼部区域.size(), CV_8UC1);
+            std::vector<std::vector<cv::Point>> 凸包数组{凸包};
+            cv::drawContours(凸包mask, 凸包数组, 0, cv::Scalar(255), cv::FILLED);
+            int 核尺寸 = 2 * (右眼凸包修补尺寸 / 2) + 1;
+            cv::Mat 局部邻域;
+            cv::dilate(眼部区域.clone(), 局部邻域, cv::getStructuringElement(
+                cv::MORPH_ELLIPSE, cv::Size(核尺寸, 核尺寸)));
+            cv::bitwise_and(凸包mask, 局部邻域, 凸包mask);
+            cv::bitwise_or(眼部区域, 凸包mask, 眼部区域);
         }
     }
+    修补结果.copyTo(待处理区域);
 
     // 地面黑线：单独 HSV 筛选，不做开闭运算
     if (黑线V下限 == 0 || 梯度峰值 < 地面梯度阈值 ||
         地面线位置 <= 外接矩形.y || 地面线位置 >= 外接矩形.y + 外接矩形.height) return;
     int 起始行 = std::max(0, 地面线位置 - 25), 结束行 = std::min(图像高度, 地面线位置 + 26);
-    cv::Mat 待处理区域 = mask.rowRange(起始行, 结束行);
+    cv::Mat 黑线区域 = mask.rowRange(起始行, 结束行);
     cv::inRange(HSV图.rowRange(起始行, 结束行), cv::Scalar(0, 40, 黑线V下限),
-                cv::Scalar(35, 255, 255), 待处理区域);
+                cv::Scalar(35, 255, 255), 黑线区域);
 }
 
 int main()
@@ -299,13 +290,10 @@ int main()
         cv::Mat 结构元素 = cv::getStructuringElement(
             cv::MORPH_RECT, cv::Size(3, 3));
         cv::morphologyEx(mask, mask, cv::MORPH_OPEN, 结构元素);
-        if (闭运算半径 > 0)
-        {
-            int 核尺寸 = 2 * 闭运算半径 + 1;
-            结构元素 = cv::getStructuringElement(
-                cv::MORPH_RECT, cv::Size(核尺寸, 核尺寸));
-            cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, 结构元素);
-        }
+        int 核尺寸 = 2 * 闭运算半径 + 1;
+        结构元素 = cv::getStructuringElement(
+            cv::MORPH_RECT, cv::Size(核尺寸, 核尺寸));
+        cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, 结构元素);
 
         // Sobel 检测地面横线
         cv::cvtColor(图像, 灰度图像, cv::COLOR_BGR2GRAY);
