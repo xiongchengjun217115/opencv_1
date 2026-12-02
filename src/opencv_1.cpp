@@ -103,7 +103,7 @@ void removeSubtitleByFlow(const cv::Mat &frame, const cv::Mat &previous,
 void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
                    int head_h, int head_s, int head_v, int head_percent,
                    int head_close, int right_h, int right_s, int right_v,
-                   int right_hull, int seam_kernel,
+                   int right_hull, int seam_v,
                    int floor_strength, int seam, double peak)
 {
     std::vector<std::vector<cv::Point>> cs;
@@ -191,16 +191,13 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
         }
     }
 
-    // 地面黑线
-    if (seam_kernel == 0 || peak < floor_strength ||
+    // 地面黑线：单独 HSV 筛选，不做开闭运算
+    if (seam_v == 0 || peak < floor_strength ||
         seam <= rect.y || seam >= rect.y + rect.height) return;
     int a = std::max(0, seam - 25), b = std::min(h, seam + 26);
-    int d = 2 * (seam_kernel / 2) + 1;
-    cv::Mat opened;
-    cv::Mat vertical = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(1, d));
-    cv::morphologyEx(mask, opened, cv::MORPH_OPEN, vertical);
     cv::Mat target = mask.rowRange(a, b);
-    opened.rowRange(a, b).copyTo(target);
+    cv::inRange(hsv.rowRange(a, b), cv::Scalar(0, 40, seam_v),
+                cv::Scalar(35, 255, 255), target);
 }
 
 int main()
@@ -227,7 +224,7 @@ int main()
     int head_h = 85, head_s = 25, head_v = 10, head_percent = 40;
     int head_close = 9;
     int right_h = 95, right_s = 12, right_v = 3, right_hull = 25;
-    int seam_kernel = 21;
+    int seam_v = 80;
     int floor_strength = 30, body_seed = 90, reflection_seed = 95;
     cv::namedWindow("Video", cv::WINDOW_NORMAL);
     cv::namedWindow("Seeds and boundaries", cv::WINDOW_NORMAL);
@@ -255,7 +252,7 @@ int main()
     cv::createTrackbar("Right S min", "Right eye", &right_s, 255);
     cv::createTrackbar("Right V min", "Right eye", &right_v, 255);
     cv::createTrackbar("Right hull", "Right eye", &right_hull, 61);
-    cv::createTrackbar("Seam kernel", "Region controls", &seam_kernel, 61);
+    cv::createTrackbar("Seam V min", "Region controls", &seam_v, 255);
 
     // Space 暂停/继续，暂停期间也重新计算当前帧。
     cv::Mat frame;
@@ -320,7 +317,7 @@ int main()
         // 头部和地面
         repairRegions(img, hsv_img, mask, head_h, head_s, head_v,
                       head_percent, head_close, right_h, right_s, right_v,
-                      right_hull, seam_kernel, floor_strength, seam, peak);
+                      right_hull, seam_v, floor_strength, seam, peak);
         cv::imshow("Region controls", mask);
         cv::imshow("Right eye", mask);
 
