@@ -75,7 +75,7 @@ void 光流去字幕(const cv::Mat &当前帧, const cv::Mat &历史帧,
     cv::cvtColor(历史帧(扩展区域), 历史灰度图, cv::COLOR_BGR2GRAY);
     // 计算光流
     cv::calcOpticalFlowFarneback(当前灰度图, 历史灰度图, 光流,
-                               0.5, 3, 15, 3, 5, 1.2, 0);
+                               0.5, 3, 15, 3, 5, 1.2, 0);//pdf默认参数
     std::vector<cv::Mat> 光流分量;
     cv::split(光流, 光流分量);
     cv::Mat 运动幅度图;
