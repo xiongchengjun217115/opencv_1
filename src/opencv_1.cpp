@@ -14,11 +14,11 @@ cv::Mat 计算行梯度(const cv::Mat &侧边图像)
 }
 
 // 分水岭算法
-void 去除倒影(cv::Mat &灰度图, cv::Mat &HSV图, cv::Mat &掩码,
+void 去除倒影(cv::Mat &灰度图, cv::Mat &HSV图, cv::Mat &mask,
                   cv::Rect 外接矩形, cv::Mat &调试图, int 地面线位置, double 梯度峰值,
                   int 地面梯度阈值, int 主体种子百分比, int 倒影种子百分比)
 {
-    int 图像高度 = 掩码.rows;
+    int 图像高度 = mask.rows;
     int 主体结束位置 = 图像高度 * 主体种子百分比 / 100;
     int 倒影开始位置 = 图像高度 * 倒影种子百分比 / 100;
     bool 全身镜头 = 梯度峰值 >= 地面梯度阈值 && 外接矩形.y + 外接矩形.height > 主体结束位置 && 地面线位置 < 主体结束位置;
@@ -31,7 +31,7 @@ void 去除倒影(cv::Mat &灰度图, cv::Mat &HSV图, cv::Mat &掩码,
     int 区域上边界 = 主体结束位置 - 8;
     int 起始行 = 主体结束位置 - 区域上边界;
     int 结束行 = 倒影开始位置 - 区域上边界;
-    cv::Mat 分水岭区域 = 掩码.rowRange(区域上边界, 图像高度);
+    cv::Mat 分水岭区域 = mask.rowRange(区域上边界, 图像高度);
     cv::Mat 种子标记(分水岭区域.size(), CV_32SC1, cv::Scalar(1));
     种子标记.setTo(0, 分水岭区域);
     种子标记.rowRange(0, 起始行).setTo(2, 分水岭区域.rowRange(0, 起始行));
@@ -55,13 +55,13 @@ void 去除倒影(cv::Mat &灰度图, cv::Mat &HSV图, cv::Mat &掩码,
 
     cv::Mat 分割边界;
     cv::bitwise_and(种子标记 == -1, 分水岭区域, 分割边界);
-    掩码.rowRange(主体结束位置, 图像高度).setTo(0, 种子标记.rowRange(起始行, 种子标记.rows) != 2);
+    mask.rowRange(主体结束位置, 图像高度).setTo(0, 种子标记.rowRange(起始行, 种子标记.rows) != 2);
     调试区域.setTo(cv::Scalar(0, 0, 255), 分割边界);
 }
 
 // 稠密光流
 void 光流去字幕(const cv::Mat &当前帧, const cv::Mat &历史帧,
-                          cv::Mat &掩码, double 静止阈值)
+                          cv::Mat &mask, double 静止阈值)
 {
     int 图像高度 = 当前帧.rows, 图像宽度 = 当前帧.cols;
     int 上边界 = int(图像高度 * 0.80), 下边界 = int(图像高度 * 0.96), 右边界 = int(图像宽度 * 0.30);
@@ -84,9 +84,9 @@ void 光流去字幕(const cv::Mat &当前帧, const cv::Mat &历史帧,
 
     // 开运算去除凸起
     cv::Mat 开运算结果, 候选凸起;
-    cv::morphologyEx(掩码, 开运算结果, cv::MORPH_OPEN,
+    cv::morphologyEx(mask, 开运算结果, cv::MORPH_OPEN,
                     cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 31)));
-    cv::subtract(掩码(字幕区域), 开运算结果(字幕区域), 候选凸起);
+    cv::subtract(mask(字幕区域), 开运算结果(字幕区域), 候选凸起);
     cv::Mat 运动区域 = 局部运动幅度 > 2.0;
     cv::dilate(运动区域, 运动区域,
                cv::getStructuringElement(cv::MORPH_RECT, cv::Size(41, 41)));
@@ -94,24 +94,24 @@ void 光流去字幕(const cv::Mat &当前帧, const cv::Mat &历史帧,
     cv::Mat 删除区域;
     cv::bitwise_and(候选凸起, 静止区域, 删除区域);
     cv::bitwise_and(删除区域, 运动区域, 删除区域);
-    cv::Mat 待处理区域 = 掩码(字幕区域);
+    cv::Mat 待处理区域 = mask(字幕区域);
     待处理区域.setTo(0, 删除区域);
 }
 
 // 头部和地面分块处理
-void 分块修补(const cv::Mat &当前帧, const cv::Mat &HSV图, cv::Mat &掩码,
+void 分块修补(const cv::Mat &当前帧, const cv::Mat &HSV图, cv::Mat &mask,
                    int 头部H上限, int 头部S下限, int 头部V下限, int 头部高度百分比,
                    int 头部闭运算尺寸, int 右眼H上限, int 右眼S下限, int 右眼V下限,
                    int 右眼凸包修补尺寸, int 黑线V下限,
                    int 地面梯度阈值, int 地面线位置, double 梯度峰值)
 {
     std::vector<std::vector<cv::Point>> 初始轮廓;
-    cv::findContours(掩码, 初始轮廓, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    cv::findContours(mask, 初始轮廓, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
     if (初始轮廓.empty()) return;
     int 最大轮廓序号 = 0;
     for (int 序号 = 1; 序号 < 初始轮廓.size(); 序号++)
         if (cv::contourArea(初始轮廓[序号]) > cv::contourArea(初始轮廓[最大轮廓序号])) 最大轮廓序号 = 序号;
-    if (cv::contourArea(初始轮廓[最大轮廓序号]) <= 掩码.total() * 0.01) return;
+    if (cv::contourArea(初始轮廓[最大轮廓序号]) <= mask.total() * 0.01) return;
     cv::Rect 外接矩形 = cv::boundingRect(初始轮廓[最大轮廓序号]);
     int 图像高度 = 当前帧.rows, 图像宽度 = 当前帧.cols;
 
@@ -125,29 +125,29 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &HSV图, cv::Mat &掩�
         if (右边界 > 左边界 && 下边界 > 上边界)
         {
             cv::Rect 头部区域(左边界, 上边界, 右边界 - 左边界, 下边界 - 上边界);
-            cv::Mat 待处理区域 = 掩码(头部区域);
-            cv::Mat 邻近区域, 头部掩码;
+            cv::Mat 待处理区域 = mask(头部区域);
+            cv::Mat 邻近区域, 头部mask;
             cv::dilate(待处理区域.clone(), 邻近区域, cv::getStructuringElement(
                 cv::MORPH_RECT, cv::Size(25, 25)));
             cv::inRange(HSV图(头部区域), cv::Scalar(0, 头部S下限, 头部V下限),
-                        cv::Scalar(头部H上限, 255, 255), 头部掩码);
-            cv::bitwise_and(头部掩码, 邻近区域, 头部掩码);
+                        cv::Scalar(头部H上限, 255, 255), 头部mask);
+            cv::bitwise_and(头部mask, 邻近区域, 头部mask);
             // 特写右眼 HSV
             bool 特写镜头 = 外接矩形.width > 图像宽度 * 0.55 && 外接矩形.y + 外接矩形.height > 图像高度 * 0.98;
             int 中间列 = std::max(0, std::min(头部区域.width, 外接矩形.x + 外接矩形.width / 2 - 头部区域.x));
             if (特写镜头 && 中间列 < 头部区域.width)
             {
-                cv::Mat 右眼邻近区域, 右眼掩码;
+                cv::Mat 右眼邻近区域, 右眼mask;
                 cv::dilate(待处理区域.clone(), 右眼邻近区域, cv::getStructuringElement(
                     cv::MORPH_ELLIPSE, cv::Size(61, 61)));
                 cv::inRange(HSV图(头部区域), cv::Scalar(0, 右眼S下限, 右眼V下限),
-                            cv::Scalar(右眼H上限, 255, 255), 右眼掩码);
-                cv::bitwise_and(右眼掩码, 右眼邻近区域, 右眼掩码);
-                cv::Mat 右半头部掩码 = 头部掩码.colRange(中间列, 头部区域.width);
-                cv::bitwise_or(右半头部掩码, 右眼掩码.colRange(中间列, 头部区域.width),
-                               右半头部掩码);
+                            cv::Scalar(右眼H上限, 255, 255), 右眼mask);
+                cv::bitwise_and(右眼mask, 右眼邻近区域, 右眼mask);
+                cv::Mat 右半头部mask = 头部mask.colRange(中间列, 头部区域.width);
+                cv::bitwise_or(右半头部mask, 右眼mask.colRange(中间列, 头部区域.width),
+                               右半头部mask);
             }
-            cv::bitwise_or(待处理区域, 头部掩码, 待处理区域);
+            cv::bitwise_or(待处理区域, 头部mask, 待处理区域);
             cv::Mat 修补结果;
             cv::morphologyEx(待处理区域.clone(), 修补结果, cv::MORPH_CLOSE,
                 cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7)));
@@ -182,15 +182,15 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &HSV图, cv::Mat &掩�
                             cv::contourArea(眼部轮廓[最大眼部轮廓序号])) 最大眼部轮廓序号 = 序号;
                     std::vector<cv::Point> 凸包;
                     cv::convexHull(眼部轮廓[最大眼部轮廓序号], 凸包);
-                    cv::Mat 凸包掩码 = cv::Mat::zeros(眼部区域.size(), CV_8UC1);
+                    cv::Mat 凸包mask = cv::Mat::zeros(眼部区域.size(), CV_8UC1);
                     std::vector<std::vector<cv::Point>> 凸包数组{凸包};
-                    cv::drawContours(凸包掩码, 凸包数组, 0, cv::Scalar(255), cv::FILLED);
+                    cv::drawContours(凸包mask, 凸包数组, 0, cv::Scalar(255), cv::FILLED);
                     int 核尺寸 = 2 * (右眼凸包修补尺寸 / 2) + 1;
                     cv::Mat 局部邻域;
                     cv::dilate(眼部区域.clone(), 局部邻域, cv::getStructuringElement(
                         cv::MORPH_ELLIPSE, cv::Size(核尺寸, 核尺寸)));
-                    cv::bitwise_and(凸包掩码, 局部邻域, 凸包掩码);
-                    cv::bitwise_or(眼部区域, 凸包掩码, 眼部区域);
+                    cv::bitwise_and(凸包mask, 局部邻域, 凸包mask);
+                    cv::bitwise_or(眼部区域, 凸包mask, 眼部区域);
                 }
             }
             修补结果.copyTo(待处理区域);
@@ -201,7 +201,7 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &HSV图, cv::Mat &掩�
     if (黑线V下限 == 0 || 梯度峰值 < 地面梯度阈值 ||
         地面线位置 <= 外接矩形.y || 地面线位置 >= 外接矩形.y + 外接矩形.height) return;
     int 起始行 = std::max(0, 地面线位置 - 25), 结束行 = std::min(图像高度, 地面线位置 + 26);
-    cv::Mat 待处理区域 = 掩码.rowRange(起始行, 结束行);
+    cv::Mat 待处理区域 = mask.rowRange(起始行, 结束行);
     cv::inRange(HSV图.rowRange(起始行, 结束行), cv::Scalar(0, 40, 黑线V下限),
                 cv::Scalar(35, 255, 255), 待处理区域);
 }
@@ -212,7 +212,7 @@ int main()
     cv::Mat 图像;
     cv::Mat 灰度图像;
     cv::Mat HSV图;
-    cv::Mat 掩码;
+    cv::Mat mask;
     std::vector<std::vector<cv::Point>> 轮廓数组;
 
     // 创建视频
@@ -275,7 +275,7 @@ int main()
             HSV图,
             cv::Scalar(0, 主体S下限, 主体V下限),
             cv::Scalar(45, 255, 255),
-            掩码);
+            mask);
 
         // 字幕区域
         if (字幕S下限 > 0)
@@ -284,27 +284,27 @@ int main()
             int 下边界 = int(图像.rows * 0.96);
             int 右边界 = int(图像.cols * 0.30);
             cv::Rect 字幕范围(0, 上边界, 右边界, 下边界 - 上边界);
-            cv::Mat 字幕掩码;
+            cv::Mat 字幕mask;
             cv::inRange(HSV图(字幕范围),
                         cv::Scalar(0, std::max(主体S下限, 字幕S下限), 主体V下限),
-                        cv::Scalar(45, 255, 255), 字幕掩码);
+                        cv::Scalar(45, 255, 255), 字幕mask);
             cv::Mat 字幕结构元素 = cv::getStructuringElement(
                 cv::MORPH_RECT, cv::Size(3, 15));
-            cv::morphologyEx(字幕掩码, 字幕掩码, cv::MORPH_CLOSE, 字幕结构元素);
-            cv::Mat 待处理区域 = 掩码(字幕范围);
-            字幕掩码.copyTo(待处理区域);
+            cv::morphologyEx(字幕mask, 字幕mask, cv::MORPH_CLOSE, 字幕结构元素);
+            cv::Mat 待处理区域 = mask(字幕范围);
+            字幕mask.copyTo(待处理区域);
         }
 
         // 开运算和闭运算
         cv::Mat 结构元素 = cv::getStructuringElement(
             cv::MORPH_RECT, cv::Size(3, 3));
-        cv::morphologyEx(掩码, 掩码, cv::MORPH_OPEN, 结构元素);
+        cv::morphologyEx(mask, mask, cv::MORPH_OPEN, 结构元素);
         if (闭运算半径 > 0)
         {
             int 核尺寸 = 2 * 闭运算半径 + 1;
             结构元素 = cv::getStructuringElement(
                 cv::MORPH_RECT, cv::Size(核尺寸, 核尺寸));
-            cv::morphologyEx(掩码, 掩码, cv::MORPH_CLOSE, 结构元素);
+            cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, 结构元素);
         }
 
         // Sobel 检测地面横线
@@ -321,25 +321,25 @@ int main()
         int 地面线位置 = 搜索起始行 + 峰值坐标.y;
 
         // 头部和地面
-        分块修补(图像, HSV图, 掩码, 头部H上限, 头部S下限, 头部V下限,
+        分块修补(图像, HSV图, mask, 头部H上限, 头部S下限, 头部V下限,
                       头部高度百分比, 头部闭运算尺寸, 右眼H上限, 右眼S下限, 右眼V下限,
                       右眼凸包修补尺寸, 黑线V下限, 地面梯度阈值, 地面线位置, 梯度峰值);
-        // cv::imshow("区域调参", 掩码);
-        // cv::imshow("右眼", 掩码);
+        // cv::imshow("区域调参", mask);
+        // cv::imshow("右眼", mask);
 
         // 光流
         if (光流开关 && 历史帧队列.size() == 4)
-            光流去字幕(当前帧, 历史帧队列.front(), 掩码, 静止阈值十倍 / 10.0);
+            光流去字幕(当前帧, 历史帧队列.front(), mask, 静止阈值十倍 / 10.0);
 
         // 轮廓
         cv::findContours(
-            掩码,
+            mask,
             轮廓数组,
             cv::RETR_EXTERNAL,
             cv::CHAIN_APPROX_SIMPLE);
 
         int 最大轮廓序号 = -1;
-        double 最大面积 = 掩码.total() * 0.01;
+        double 最大面积 = mask.total() * 0.01;
         for (int 序号 = 0; 序号 < 轮廓数组.size(); 序号++)
         {
             double 轮廓面积 = cv::contourArea(轮廓数组[序号]);
@@ -351,27 +351,27 @@ int main()
         }
 
         cv::Mat 调试图 = 图像.clone();
-        掩码.setTo(0);
+        mask.setTo(0);
         if (最大轮廓序号 >= 0)
         {
-            cv::drawContours(掩码, 轮廓数组, 最大轮廓序号, cv::Scalar(255), cv::FILLED);
+            cv::drawContours(mask, 轮廓数组, 最大轮廓序号, cv::Scalar(255), cv::FILLED);
             cv::Rect 外接矩形 = cv::boundingRect(轮廓数组[最大轮廓序号]);
 
             // 分水岭
             int 主体种子位置 = std::max(81, std::min(97, 主体种子百分比));
             int 倒影种子位置 = std::max(主体种子位置 + 1, 倒影种子百分比);
-            去除倒影(灰度图像, HSV图, 掩码, 外接矩形, 调试图, 地面线位置, 梯度峰值,
+            去除倒影(灰度图像, HSV图, mask, 外接矩形, 调试图, 地面线位置, 梯度峰值,
                          地面梯度阈值, 主体种子位置, 倒影种子位置);
         }
 
         // 绘制轮廓
         std::vector<std::vector<cv::Point>> 最终轮廓数组;
-        cv::findContours(掩码, 最终轮廓数组,
+        cv::findContours(mask, 最终轮廓数组,
                          cv::RETR_EXTERNAL,
                          cv::CHAIN_APPROX_SIMPLE);
 
         int 最终最大轮廓序号 = -1;
-        double 最终最大面积 = 掩码.total() * 0.01;
+        double 最终最大面积 = mask.total() * 0.01;
         for (int 序号 = 0; 序号 < 最终轮廓数组.size(); 序号++)
         {
             double 轮廓面积 = cv::contourArea(最终轮廓数组[序号]);
