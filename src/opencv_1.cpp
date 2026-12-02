@@ -76,10 +76,10 @@ void RemoveSubtitle(const cv::Mat &FrameNow, const cv::Mat &FramePrevious,
     // 计算光流
     cv::calcOpticalFlowFarneback(NowGrayImage, PreviousGrayImage, Flow,
                                0.5, 3, 15, 3, 5, 1.2, 0);//pdf默认参数
-    std::vector<cv::Mat> FlowConponents;
-    cv::split(Flow, FlowConponents);
+    std::vector<cv::Mat> FlowComponents;
+    cv::split(Flow, FlowComponents);
     cv::Mat MotionImage;
-    cv::magnitude(FlowConponents[0], FlowConponents[1], MotionImage);
+    cv::magnitude(FlowComponents[0], FlowComponents[1], MotionImage);
     cv::Mat LocalMotion = MotionImage(cv::Rect(0, SubtitleTop - SubtitleTopExtend, SubtitleRight, SubtitleBottom - SubtitleTop));
 
     // 开运算去除凸起
@@ -148,9 +148,9 @@ void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &m
     cv::morphologyEx(TargetRegion.clone(), RepairMask, cv::MORPH_CLOSE,
         cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7)));
     // 闭运算
-    int KernalSize = 2 * (HeadCloseSize / 2) + 1;
+    int KernelSize = 2 * (HeadCloseSize / 2) + 1;
     cv::morphologyEx(RepairMask, RepairMask, cv::MORPH_CLOSE,
-        cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(KernalSize, KernalSize)),
+        cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(KernelSize, KernelSize)),
         cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
     // 全身镜头右半头部保留 HSV 结果，不做头部闭运算
     if (!FullScreen)
@@ -178,10 +178,10 @@ void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &m
             cv::Mat HullMask = cv::Mat::zeros(EyeRegion.size(), CV_8UC1);
             std::vector<std::vector<cv::Point>> HullVector{Hull};
             cv::drawContours(HullMask, HullVector, 0, cv::Scalar(255), cv::FILLED);
-            int KernalSize = 2 * (RightEyeHullRegionSize / 2) + 1;
+            int KernelSize = 2 * (RightEyeHullRegionSize / 2) + 1;
             cv::Mat LocalRepairRegion;
             cv::dilate(EyeRegion.clone(), LocalRepairRegion, cv::getStructuringElement(
-                cv::MORPH_ELLIPSE, cv::Size(KernalSize, KernalSize)));
+                cv::MORPH_ELLIPSE, cv::Size(KernelSize, KernelSize)));
             cv::bitwise_and(HullMask, LocalRepairRegion, HullMask);
             cv::bitwise_or(EyeRegion, HullMask, EyeRegion);
         }
@@ -192,9 +192,9 @@ void ProcessDetails(const cv::Mat &FrameNow, const cv::Mat &HSVImage, cv::Mat &m
     if (FloorLineVmin == 0 || MaxGradient < FloorThreshold ||
         Floor_y <= Rectangle.y || Floor_y >= Rectangle.y + Rectangle.height) return;
     int StartRow = std::max(0, Floor_y - 25), EndRow = std::min(ImageHeight, Floor_y + 26);
-    cv::Mat FlootLineRegion = mask.rowRange(StartRow, EndRow);
+    cv::Mat FloorLineRegion = mask.rowRange(StartRow, EndRow);
     cv::inRange(HSVImage.rowRange(StartRow, EndRow), cv::Scalar(0, 40, FloorLineVmin),
-                cv::Scalar(35, 255, 255), FlootLineRegion);
+                cv::Scalar(35, 255, 255), FloorLineRegion);
 }
 
 int main()
@@ -286,9 +286,9 @@ int main()
         cv::Mat Kernel = cv::getStructuringElement(
             cv::MORPH_RECT, cv::Size(3, 3));
         cv::morphologyEx(mask, mask, cv::MORPH_OPEN, Kernel);
-        int KernalSize = 2 * CloseRadius + 1;
+        int KernelSize = 2 * CloseRadius + 1;
         Kernel = cv::getStructuringElement(
-            cv::MORPH_RECT, cv::Size(KernalSize, KernalSize));
+            cv::MORPH_RECT, cv::Size(KernelSize, KernelSize));
         cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, Kernel);
 
         // Sobel 检测地面横线
