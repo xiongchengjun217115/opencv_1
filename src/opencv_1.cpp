@@ -160,6 +160,13 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
                     cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(d, d)),
                     cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
             }
+            // 全身镜头右半头部保留 HSV 结果，不做头部闭运算
+            if (!closeup)
+            {
+                cv::Mat right = repaired.colRange(mid, head.width);
+                target.colRange(mid, head.width).copyTo(right);
+            }
+
             // 凸包
             int eye_bottom = std::min(head.height, rect.y - head.y + rect.height / 4);
             if (closeup && right_hull > 0 && mid < head.width && eye_bottom > 0)
