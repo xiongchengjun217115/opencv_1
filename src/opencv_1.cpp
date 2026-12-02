@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <deque>
 
-// 图像左右侧的纵向 Sobel 响应，按行取平均。
+// Sobel 边缘检测
 cv::Mat profile(const cv::Mat &strip)
 {
     cv::Mat smooth, gradient, rows;
@@ -14,37 +14,24 @@ cv::Mat profile(const cv::Mat &strip)
     return rows;
 }
 
-// 只负责剔除倒影：输入原图、HSV 和主体掩码，原地修改 mask。
-// 主程序仍按原来的 HSV -> 轮廓 -> 去影 -> 轮廓流程处理。
-void removeShadow(const cv::Mat &frame, const cv::Mat &hsv,
-                  cv::Mat &mask, const cv::Rect &rect, cv::Mat &debug,
+// 分水岭算法
+void removeShadow(cv::Mat &gray, cv::Mat &hsv, cv::Mat &mask,
+                  cv::Rect rect, cv::Mat &debug, int seam, double peak,
                   int floor_strength, int body_seed, int reflection_seed)
 {
-    int h = frame.rows, w = frame.cols;
-    if (h < 20 || w < 10 || !cv::countNonZero(mask)) return;
-
-    // 全身镜头有地面横线；特写镜头不需要分割脚部。
-    cv::Mat gray;
-    cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-    int side = std::max(1, static_cast<int>(w * 0.15));
-    cv::Mat strength = (profile(gray.colRange(0, side)) +
-                        profile(gray.colRange(w - side, w))) * 0.5;
-    int lo = static_cast<int>(h * 0.60), hi = static_cast<int>(h * 0.80);
-    double peak;
-    cv::Point peak_pos;
-    cv::minMaxLoc(strength.rowRange(lo, hi), nullptr, &peak, nullptr, &peak_pos);
-    int seam = lo + peak_pos.y;
+    int h = mask.rows;
     int real_end = h * body_seed / 100;
     int refl_start = h * reflection_seed / 100;
     bool wide = peak >= floor_strength && rect.y + rect.height > real_end && seam < real_end;
     cv::putText(debug, cv::format("floor %.1f | %s", peak, wide ? "wide" : "close-up"),
                 cv::Point(12, 40), cv::FONT_HERSHEY_SIMPLEX, 0.8,
                 cv::Scalar(0, 255, 255), 2);
-    if (!wide || refl_start <= real_end || refl_start >= h) return;
+    if (!wide) return;
 
     // 分水岭标记：1 背景，2 主体，3 倒影，0 未知。
-    int top = std::max(0, real_end - 8);
-    int a = real_end - top, b = refl_start - top;
+    int top = real_end - 8;
+    int a = real_end - top;
+    int b = refl_start - top;
     cv::Mat roi = mask.rowRange(top, h);
     cv::Mat markers(roi.size(), CV_32SC1, cv::Scalar(1));
     markers.setTo(0, roi);
@@ -56,7 +43,7 @@ void removeShadow(const cv::Mat &frame, const cv::Mat &hsv,
     dbg.setTo(cv::Scalar(0, 200, 0), markers == 2);
     dbg.setTo(cv::Scalar(255, 80, 0), markers == 3);
 
-    // 与 Python 版相同：S、V、灰度三通道作为分水岭输入。
+    // S、V、灰度
     cv::Mat sat, val, features;
     cv::extractChannel(hsv, sat, 1);
     cv::extractChannel(hsv, val, 2);
@@ -73,23 +60,21 @@ void removeShadow(const cv::Mat &frame, const cv::Mat &hsv,
     dbg.setTo(cv::Scalar(0, 0, 255), boundaries);
 }
 
-// 光流只辅助判断字幕区域的细小凸起，不删除整个静止区域。
+// 稠密光流
 void removeSubtitleByFlow(const cv::Mat &frame, const cv::Mat &previous,
                           cv::Mat &mask, double static_threshold)
 {
-    if (previous.empty() || previous.size() != frame.size()) return;
     int h = frame.rows, w = frame.cols;
     int y0 = int(h * 0.80), y1 = int(h * 0.96), x1 = int(w * 0.30);
     int ya = std::max(0, y0 - 40);
     int yb = std::min(h, y1 + 40);
     int xb = std::min(w, x1 + 60);
-    if (x1 < 1 || y1 <= y0) return;
     cv::Rect region(0, y0, x1, y1 - y0);
     cv::Rect padded(0, ya, xb, yb - ya);
     cv::Mat current_gray, previous_gray, flow;
     cv::cvtColor(frame(padded), current_gray, cv::COLOR_BGR2GRAY);
     cv::cvtColor(previous(padded), previous_gray, cv::COLOR_BGR2GRAY);
-    // 当前帧到四帧前，位移对应当前帧像素位置。
+    // 计算光流
     cv::calcOpticalFlowFarneback(current_gray, previous_gray, flow,
                                0.5, 3, 15, 3, 5, 1.2, 0);
     std::vector<cv::Mat> xy;
@@ -98,7 +83,7 @@ void removeSubtitleByFlow(const cv::Mat &frame, const cv::Mat &previous,
     cv::magnitude(xy[0], xy[1], magnitude);
     cv::Mat mag = magnitude(cv::Rect(0, y0 - ya, x1, y1 - y0));
 
-    // 开运算产生的差集是待检查的细小凸起。
+    // 开运算去除凸起
     cv::Mat opened, candidate;
     cv::morphologyEx(mask, opened, cv::MORPH_OPEN,
                     cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 31)));
@@ -114,23 +99,24 @@ void removeSubtitleByFlow(const cv::Mat &frame, const cv::Mat &previous,
     target.setTo(0, remove);
 }
 
-// 头部和地面交界分块处理，其余区域不变。
+// 头部和地面分块处理
 void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
                    int head_h, int head_s, int head_v, int head_percent,
                    int head_close, int right_h, int right_s, int right_v,
-                   int right_hull, int seam_kernel, int seam_v, int floor_strength)
+                   int right_hull, int seam_kernel, int seam_v,
+                   int floor_strength, int seam, double peak)
 {
     std::vector<std::vector<cv::Point>> cs;
-    cv::findContours(mask.clone(), cs, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    cv::findContours(mask, cs, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
     if (cs.empty()) return;
     int best = 0;
-    for (int i = 1; i < static_cast<int>(cs.size()); ++i)
+    for (int i = 1; i < cs.size(); i++)
         if (cv::contourArea(cs[i]) > cv::contourArea(cs[best])) best = i;
     if (cv::contourArea(cs[best]) <= mask.total() * 0.01) return;
     cv::Rect rect = cv::boundingRect(cs[best]);
     int h = frame.rows, w = frame.cols;
 
-    // 最大轮廓上部使用独立 HSV 参数，补回绿色眼睛边缘。
+    // 头部 HSV
     if (head_percent > 0)
     {
         int x0 = std::max(0, rect.x - 12);
@@ -147,7 +133,7 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
             cv::inRange(hsv(head), cv::Scalar(0, head_s, head_v),
                         cv::Scalar(head_h, 255, 255), head_mask);
             cv::bitwise_and(head_mask, nearby, head_mask);
-            // 特写镜头中，画面右眼缺少黄色外框，需要独立 HSV 和较大的邻域。
+            // 特写右眼 HSV
             bool closeup = rect.width > w * 0.55 && rect.y + rect.height > h * 0.98;
             int mid = std::max(0, std::min(head.width, rect.x + rect.width / 2 - head.x));
             if (closeup && mid < head.width)
@@ -166,27 +152,26 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
             cv::Mat repaired;
             cv::morphologyEx(target.clone(), repaired, cv::MORPH_CLOSE,
                 cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7)));
-            // 头部局部闭运算：填补眼睛附近的轮廓缺口，保留圆滑外形。
-            // 0 关闭，其他值转换为奇数核尺寸。
+            // 闭运算
             if (head_close > 0)
             {
-                int d = head_close | 1;
+                int d = 2 * (head_close / 2) + 1;
                 cv::morphologyEx(repaired, repaired, cv::MORPH_CLOSE,
                     cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(d, d)),
                     cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
             }
-            // 仅修补特写右眼附近的凸包缺口，不对整个身体做凸包。
+            // 凸包
             int eye_bottom = std::min(head.height, rect.y - head.y + rect.height / 4);
             if (closeup && right_hull > 0 && mid < head.width && eye_bottom > 0)
             {
                 cv::Mat eye = repaired(cv::Rect(mid, 0, head.width - mid, eye_bottom));
                 std::vector<std::vector<cv::Point>> eye_contours;
-                cv::findContours(eye.clone(), eye_contours, cv::RETR_EXTERNAL,
+                cv::findContours(eye, eye_contours, cv::RETR_EXTERNAL,
                                  cv::CHAIN_APPROX_SIMPLE);
                 if (!eye_contours.empty())
                 {
                     int eye_best = 0;
-                    for (int i = 1; i < static_cast<int>(eye_contours.size()); ++i)
+                    for (int i = 1; i < eye_contours.size(); i++)
                         if (cv::contourArea(eye_contours[i]) >
                             cv::contourArea(eye_contours[eye_best])) eye_best = i;
                     std::vector<cv::Point> hull;
@@ -194,7 +179,7 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
                     cv::Mat hull_mask = cv::Mat::zeros(eye.size(), CV_8UC1);
                     std::vector<std::vector<cv::Point>> hulls{hull};
                     cv::drawContours(hull_mask, hulls, 0, cv::Scalar(255), cv::FILLED);
-                    int d = right_hull | 1;
+                    int d = 2 * (right_hull / 2) + 1;
                     cv::Mat local;
                     cv::dilate(eye.clone(), local, cv::getStructuringElement(
                         cv::MORPH_ELLIPSE, cv::Size(d, d)));
@@ -206,22 +191,11 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
         }
     }
 
-    // 复用 Sobel 地面检测，仅在全身镜头处理横向黑线。
-    if (seam_kernel <= 0 || h < 20 || w < 10 ||
-        rect.y + rect.height <= h * 0.90) return;
-    cv::Mat gray;
-    cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-    int side = std::max(1, int(w * 0.15));
-    cv::Mat strength = (profile(gray.colRange(0, side)) +
-                        profile(gray.colRange(w - side, w))) * 0.5;
-    int lo = int(h * 0.60), hi = int(h * 0.80);
-    double peak;
-    cv::Point pos;
-    cv::minMaxLoc(strength.rowRange(lo, hi), nullptr, &peak, nullptr, &pos);
-    if (peak < floor_strength) return;
-    int seam = lo + pos.y;
+    // 地面黑线
+    if (seam_kernel == 0 || rect.y + rect.height <= h * 0.90 ||
+        peak < floor_strength) return;
     int a = std::max(0, seam - 25), b = std::min(h, seam + 26);
-    int d = seam_kernel | 1;
+    int d = 2 * (seam_kernel / 2) + 1;
     cv::Mat opened, closed;
     cv::Mat vertical = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(1, d));
     cv::morphologyEx(mask, opened, cv::MORPH_OPEN, vertical);
@@ -236,18 +210,11 @@ void repairRegions(const cv::Mat &frame, const cv::Mat &hsv, cv::Mat &mask,
 int main()
 {
     // 创建
-    cv::Mat img = cv::imread("./docs/naiwa1.png");
+    cv::Mat img;
     cv::Mat gray_img;
     cv::Mat hsv_img;
-    cv::Mat edges;
     cv::Mat mask;
     std::vector<std::vector<cv::Point>> contours;
-
-    if (img.empty())
-    {
-        std::cout << "Failed to load image" << std::endl;
-        return -1;
-    }
 
     // 创建视频
     cv::VideoCapture cap("./docs/homework.mp4");
@@ -257,7 +224,7 @@ int main()
         return -1;
     }
 
-    // 调参：仅保留分水岭版的参数。
+    // 调参
     int smin = 25, vmin = 20, close_radius = 2;
     int subtitle_s = 75; // 0 关闭字幕区域的独立处理
     int flow_enabled = 1, flow_static = 8;
@@ -312,29 +279,25 @@ int main()
             cv::Scalar(45, 255, 255),
             mask);
 
-        // 字幕位于左下角，仅在此区域提高饱和度下限。
-        // 横向闭运算实测会把字幕连接到脚部，因此使用纵向闭运算。
+        // 字幕区域
         if (subtitle_s > 0)
         {
-            int y0 = static_cast<int>(img.rows * 0.80);
-            int y1 = static_cast<int>(img.rows * 0.96);
-            int x1 = static_cast<int>(img.cols * 0.30);
-            if (x1 > 0 && y1 > y0)
-            {
-                cv::Rect subtitle(0, y0, x1, y1 - y0);
-                cv::Mat sub_mask;
-                cv::inRange(hsv_img(subtitle),
-                            cv::Scalar(0, std::max(smin, subtitle_s), vmin),
-                            cv::Scalar(45, 255, 255), sub_mask);
-                cv::Mat sub_kernel = cv::getStructuringElement(
-                    cv::MORPH_RECT, cv::Size(3, 15));
-                cv::morphologyEx(sub_mask, sub_mask, cv::MORPH_CLOSE, sub_kernel);
-                cv::Mat target = mask(subtitle);
-                sub_mask.copyTo(target);
-            }
+            int y0 = int(img.rows * 0.80);
+            int y1 = int(img.rows * 0.96);
+            int x1 = int(img.cols * 0.30);
+            cv::Rect subtitle(0, y0, x1, y1 - y0);
+            cv::Mat sub_mask;
+            cv::inRange(hsv_img(subtitle),
+                        cv::Scalar(0, std::max(smin, subtitle_s), vmin),
+                        cv::Scalar(45, 255, 255), sub_mask);
+            cv::Mat sub_kernel = cv::getStructuringElement(
+                cv::MORPH_RECT, cv::Size(3, 15));
+            cv::morphologyEx(sub_mask, sub_mask, cv::MORPH_CLOSE, sub_kernel);
+            cv::Mat target = mask(subtitle);
+            sub_mask.copyTo(target);
         }
 
-        // 使用 Python 版的开闭运算，连接主体并过滤小噪点。
+        // 开运算和闭运算
         cv::Mat kernel = cv::getStructuringElement(
             cv::MORPH_RECT, cv::Size(3, 3));
         cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel);
@@ -346,18 +309,31 @@ int main()
             cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
         }
 
-        // 分块修补眼睛和地面黑线，继续原来的字幕光流与分水岭。
+        // Sobel 检测地面横线
+        cv::cvtColor(img, gray_img, cv::COLOR_BGR2GRAY);
+        int side = img.cols * 0.15;
+        cv::Mat left_gradient = profile(gray_img.colRange(0, side));
+        cv::Mat right_gradient = profile(gray_img.colRange(img.cols - side, img.cols));
+        cv::Mat gradient = (left_gradient + right_gradient) * 0.5;
+        int lo = img.rows * 0.60;
+        int hi = img.rows * 0.80;
+        double peak;
+        cv::Point pos;
+        cv::minMaxLoc(gradient.rowRange(lo, hi), nullptr, &peak, nullptr, &pos);
+        int seam = lo + pos.y;
+
+        // 头部和地面
         repairRegions(img, hsv_img, mask, head_h, head_s, head_v,
                       head_percent, head_close, right_h, right_s, right_v,
-                      right_hull, seam_kernel, seam_v, floor_strength);
+                      right_hull, seam_kernel, seam_v, floor_strength, seam, peak);
         cv::imshow("Region controls", mask);
         cv::imshow("Right eye", mask);
 
-        // 与四帧前比较；暂停调参时不更新历史帧。
+        // 光流
         if (flow_enabled && history.size() == 4)
             removeSubtitleByFlow(frame, history.front(), mask, flow_static / 10.0);
 
-        // 轮廓：只保留最大外轮廓，与 Python 测试版一致。
+        // 轮廓
         cv::findContours(
             mask,
             contours,
@@ -366,7 +342,7 @@ int main()
 
         int best = -1;
         double max_area = mask.total() * 0.01;
-        for (int i = 0; i < static_cast<int>(contours.size()); i++)
+        for (int i = 0; i < contours.size(); i++)
         {
             double area = cv::contourArea(contours[i]);
             if (area > max_area)
@@ -383,14 +359,14 @@ int main()
             cv::drawContours(mask, contours, best, cv::Scalar(255), cv::FILLED);
             cv::Rect rect = cv::boundingRect(contours[best]);
 
-            // 原来的脚踝/V 通道/黑边检测都换成这一处调用。
+            // 分水岭
             int body = std::max(81, std::min(97, body_seed));
             int reflection = std::max(body + 1, reflection_seed);
-            removeShadow(img, hsv_img, mask, rect, debug,
+            removeShadow(gray_img, hsv_img, mask, rect, debug, seam, peak,
                          floor_strength, body, reflection);
         }
 
-        // 保留切割前的 contours，单独提取切割后的轮廓。
+        // 绘制轮廓
         std::vector<std::vector<cv::Point>> final_contours;
         cv::findContours(mask, final_contours,
                          cv::RETR_EXTERNAL,
@@ -398,7 +374,7 @@ int main()
 
         int final_best = -1;
         double final_area = mask.total() * 0.01;
-        for (int i = 0; i < static_cast<int>(final_contours.size()); i++)
+        for (int i = 0; i < final_contours.size(); i++)
         {
             double area = cv::contourArea(final_contours[i]);
             if (area > final_area)
@@ -432,7 +408,7 @@ int main()
             if (history.size() > 4) history.pop_front();
             if (!cap.read(frame))
             {
-                // 循环播放时清空历史，防止跨片段比较。
+                // 循环播放
                 history.clear();
                 cap.set(cv::CAP_PROP_POS_FRAMES, 0);
                 if (!cap.read(frame)) break;
