@@ -2,7 +2,6 @@
 #include <iostream>
 #include <vector>
 #include <algorithm>
-#include <deque>
 
 // Sobel 边缘检测
 cv::Mat 计算行梯度(const cv::Mat &侧边图像)
@@ -264,7 +263,7 @@ int main()
     // 空格键暂停或继续，暂停期间也重新计算当前帧。
     cv::Mat 当前帧;
     bool 暂停 = false;
-    std::deque<cv::Mat> 历史帧队列;
+    std::vector<cv::Mat> 历史帧队列;
     if (!视频.read(当前帧)) return -1;
 
     // 转化
@@ -404,7 +403,7 @@ int main()
         else if (!暂停 || 按键 == 'n')
         {
             历史帧队列.push_back(当前帧.clone());
-            if (历史帧队列.size() > 4) 历史帧队列.pop_front();
+            if (历史帧队列.size() > 4) 历史帧队列.erase(历史帧队列.begin());
             if (!视频.read(当前帧))
             {
                 // 循环播放
