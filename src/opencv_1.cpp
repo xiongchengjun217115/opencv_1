@@ -3,7 +3,9 @@
 #include <vector>
 #include <algorithm>
 
-// main之前先写对应算法
+//普通的处理有以下问题：眼睛识别不准，地面黑线有凸起，脚部识别不准，可能和倒影连一起，字幕被轮廓标出来了等问题
+//对应的处理：眼睛，黑线采用单独的HSV参数，脚部使用分水岭算法，采用大轮廓识别，小轮廓去除，防止字幕被识别出来，采用光流法去除字幕区域的静止部分
+// main之前先写对应算法，参数非常多，没有写固定数字，而是都是用变量，主要是为了调参
 
 // Sobel 边缘检测
 cv::Mat CalculateRowGradient(const cv::Mat &SideImage)
@@ -23,11 +25,12 @@ void RemoveShadow(cv::Mat &GrayImage, cv::Mat &HSVImage, cv::Mat &mask,
     int ImageHeight = mask.rows;
     int BodyEnd = ImageHeight * LegPercent / 100;
     int ShadowStart = ImageHeight * ShadowPercent / 100;
+    //百分数是为了便于调参
     bool FullBody = MaxGradient >= FloorThreshold && Rectangle.y + Rectangle.height > BodyEnd && Floor_y < BodyEnd;
     cv::putText(TestImage, cv::format("floor %.1f | %s", MaxGradient, FullBody ? "wide" : "close-up"),
                 cv::Point(12, 40), cv::FONT_HERSHEY_SIMPLEX, 0.8,
                 cv::Scalar(0, 255, 255), 2);
-    if (!FullBody)
+    if (!FullBody)//只有不是特写时才处理
         return;
 
     // 分水岭标记：1 背景，2 主体，3 倒影
@@ -47,7 +50,7 @@ void RemoveShadow(cv::Mat &GrayImage, cv::Mat &HSVImage, cv::Mat &mask,
     TestforWash.setTo(cv::Scalar(0, 200, 0), Markers == 2);
     TestforWash.setTo(cv::Scalar(255, 80, 0), Markers == 3);
 
-    // S、V、灰度
+    // S、V、灰度提取
     cv::Mat SImage, VImage, FeatureImage;
     cv::extractChannel(HSVImage, SImage, 1);
     cv::extractChannel(HSVImage, VImage, 2);
