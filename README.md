@@ -9,7 +9,7 @@ RoboMaster 视觉组考核作业，使用 C++ 和 OpenCV 对视频中的奶蛙�
 安装所需依赖：
 
 ```bash
-sudo apt install g++ cmake libopencv-dev pkg-config
+sudo apt install g++ cmake libopencv-dev
 ```
 
 将待处理视频放在 `docs/homework.mp4`，在项目根目录下执行：
@@ -18,12 +18,6 @@ sudo apt install g++ cmake libopencv-dev pkg-config
 cmake -S . -B build
 cmake --build build
 ./build/opencv_1
-```
-
-也可以直接执行原有的运行脚本：
-
-```bash
-bash run.sh
 ```
 
 程序逐帧读取视频，在原图上用红色绘制识别出的外轮廓。按 `q` 退出，视频播放结束后自动退出。
