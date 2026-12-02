@@ -251,14 +251,11 @@ int main()
     // cv::createTrackbar("右眼凸包修补尺寸", "右眼", &右眼凸包修补尺寸, 61);
     // cv::createTrackbar("黑线V下限", "区域调参", &黑线V下限, 255);
 
-    // 空格键暂停或继续，暂停期间也重新计算当前帧。
     cv::Mat 当前帧;
-    bool 暂停 = false;
     std::vector<cv::Mat> 历史帧队列;
-    if (!视频.read(当前帧)) return -1;
 
-    // 转化
-    while (true)
+    // 逐帧读取视频
+    while (视频.read(当前帧))
     {
         图像 = 当前帧.clone();
         cv::cvtColor(图像, HSV图, cv::COLOR_BGR2HSV);
@@ -379,27 +376,10 @@ int main()
         // 显示视频
         cv::imshow("识别结果", 图像);
         // cv::imshow("种子和边界", 调试图);
-        int 按键 = cv::waitKey(16);
-        if (按键 == 'q' || 按键 == 27) break;
-        if (按键 == ' ') 暂停 = !暂停;
-        if (按键 == 'r')
-        {
-            历史帧队列.clear();
-            视频.set(cv::CAP_PROP_POS_FRAMES, 0);
-            if (!视频.read(当前帧)) break;
-        }
-        else if (!暂停 || 按键 == 'n')
-        {
-            历史帧队列.push_back(当前帧.clone());
-            if (历史帧队列.size() > 4) 历史帧队列.erase(历史帧队列.begin());
-            if (!视频.read(当前帧))
-            {
-                // 循环播放
-                历史帧队列.clear();
-                视频.set(cv::CAP_PROP_POS_FRAMES, 0);
-                if (!视频.read(当前帧)) break;
-            }
-        }
+        if (cv::waitKey(16) == 'q') break;
+
+        历史帧队列.push_back(当前帧.clone());
+        if (历史帧队列.size() > 4) 历史帧队列.erase(历史帧队列.begin());
     }
     视频.release();
     cv::destroyWindow("识别结果");
