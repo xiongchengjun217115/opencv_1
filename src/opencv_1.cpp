@@ -399,3 +399,5 @@ int main()
     // cv::destroyWindow("右眼");
     return 0;
 }
+
+//还有眼睛识别，大抡臂时右侧轮廓问题，大体处理完成
