@@ -15,7 +15,7 @@ cv::Mat 计算行梯度(const cv::Mat &侧边图像)
 }
 
 // 分水岭算法
-void 去除倒影(cv::Mat &灰度图, cv::Mat &hsv, cv::Mat &掩码,
+void 去除倒影(cv::Mat &灰度图, cv::Mat &HSV图, cv::Mat &掩码,
                   cv::Rect 外接矩形, cv::Mat &调试图, int 地面线位置, double 梯度峰值,
                   int 地面梯度阈值, int 主体种子百分比, int 倒影种子百分比)
 {
@@ -44,11 +44,11 @@ void 去除倒影(cv::Mat &灰度图, cv::Mat &hsv, cv::Mat &掩码,
     调试区域.setTo(cv::Scalar(255, 80, 0), 种子标记 == 3);
 
     // S、V、灰度
-    cv::Mat 饱和度图, 亮度图, 特征图;
-    cv::extractChannel(hsv, 饱和度图, 1);
-    cv::extractChannel(hsv, 亮度图, 2);
+    cv::Mat S图, V图, 特征图;
+    cv::extractChannel(HSV图, S图, 1);
+    cv::extractChannel(HSV图, V图, 2);
     std::vector<cv::Mat> 通道数组 = {
-        饱和度图.rowRange(区域上边界, 图像高度), 亮度图.rowRange(区域上边界, 图像高度), 灰度图.rowRange(区域上边界, 图像高度)
+        S图.rowRange(区域上边界, 图像高度), V图.rowRange(区域上边界, 图像高度), 灰度图.rowRange(区域上边界, 图像高度)
     };
     cv::merge(通道数组, 特征图);
     cv::GaussianBlur(特征图, 特征图, cv::Size(3, 3), 0);
@@ -100,10 +100,10 @@ void 光流去字幕(const cv::Mat &当前帧, const cv::Mat &历史帧,
 }
 
 // 头部和地面分块处理
-void 分块修补(const cv::Mat &当前帧, const cv::Mat &hsv, cv::Mat &掩码,
-                   int 头部色相上限, int 头部饱和度下限, int 头部亮度下限, int 头部高度百分比,
-                   int 头部闭运算尺寸, int 右眼色相上限, int 右眼饱和度下限, int 右眼亮度下限,
-                   int 右眼凸包修补尺寸, int 黑线亮度下限,
+void 分块修补(const cv::Mat &当前帧, const cv::Mat &HSV图, cv::Mat &掩码,
+                   int 头部H上限, int 头部S下限, int 头部V下限, int 头部高度百分比,
+                   int 头部闭运算尺寸, int 右眼H上限, int 右眼S下限, int 右眼V下限,
+                   int 右眼凸包修补尺寸, int 黑线V下限,
                    int 地面梯度阈值, int 地面线位置, double 梯度峰值)
 {
     std::vector<std::vector<cv::Point>> 初始轮廓;
@@ -130,8 +130,8 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &hsv, cv::Mat &掩码,
             cv::Mat 邻近区域, 头部掩码;
             cv::dilate(待处理区域.clone(), 邻近区域, cv::getStructuringElement(
                 cv::MORPH_RECT, cv::Size(25, 25)));
-            cv::inRange(hsv(头部区域), cv::Scalar(0, 头部饱和度下限, 头部亮度下限),
-                        cv::Scalar(头部色相上限, 255, 255), 头部掩码);
+            cv::inRange(HSV图(头部区域), cv::Scalar(0, 头部S下限, 头部V下限),
+                        cv::Scalar(头部H上限, 255, 255), 头部掩码);
             cv::bitwise_and(头部掩码, 邻近区域, 头部掩码);
             // 特写右眼 HSV
             bool 特写镜头 = 外接矩形.width > 图像宽度 * 0.55 && 外接矩形.y + 外接矩形.height > 图像高度 * 0.98;
@@ -141,8 +141,8 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &hsv, cv::Mat &掩码,
                 cv::Mat 右眼邻近区域, 右眼掩码;
                 cv::dilate(待处理区域.clone(), 右眼邻近区域, cv::getStructuringElement(
                     cv::MORPH_ELLIPSE, cv::Size(61, 61)));
-                cv::inRange(hsv(头部区域), cv::Scalar(0, 右眼饱和度下限, 右眼亮度下限),
-                            cv::Scalar(右眼色相上限, 255, 255), 右眼掩码);
+                cv::inRange(HSV图(头部区域), cv::Scalar(0, 右眼S下限, 右眼V下限),
+                            cv::Scalar(右眼H上限, 255, 255), 右眼掩码);
                 cv::bitwise_and(右眼掩码, 右眼邻近区域, 右眼掩码);
                 cv::Mat 右半头部掩码 = 头部掩码.colRange(中间列, 头部区域.width);
                 cv::bitwise_or(右半头部掩码, 右眼掩码.colRange(中间列, 头部区域.width),
@@ -199,11 +199,11 @@ void 分块修补(const cv::Mat &当前帧, const cv::Mat &hsv, cv::Mat &掩码,
     }
 
     // 地面黑线：单独 HSV 筛选，不做开闭运算
-    if (黑线亮度下限 == 0 || 梯度峰值 < 地面梯度阈值 ||
+    if (黑线V下限 == 0 || 梯度峰值 < 地面梯度阈值 ||
         地面线位置 <= 外接矩形.y || 地面线位置 >= 外接矩形.y + 外接矩形.height) return;
     int 起始行 = std::max(0, 地面线位置 - 25), 结束行 = std::min(图像高度, 地面线位置 + 26);
     cv::Mat 待处理区域 = 掩码.rowRange(起始行, 结束行);
-    cv::inRange(hsv.rowRange(起始行, 结束行), cv::Scalar(0, 40, 黑线亮度下限),
+    cv::inRange(HSV图.rowRange(起始行, 结束行), cv::Scalar(0, 40, 黑线V下限),
                 cv::Scalar(35, 255, 255), 待处理区域);
 }
 
@@ -212,7 +212,7 @@ int main()
     // 创建
     cv::Mat 图像;
     cv::Mat 灰度图像;
-    cv::Mat hsv;
+    cv::Mat HSV图;
     cv::Mat 掩码;
     std::vector<std::vector<cv::Point>> 轮廓数组;
 
@@ -225,13 +225,13 @@ int main()
     }
 
     // 调参
-    int 主体饱和度下限 = 25, 主体亮度下限 = 20, 闭运算半径 = 2;
-    int 字幕饱和度下限 = 75; // 0 关闭字幕区域的独立处理
+    int 主体S下限 = 25, 主体V下限 = 20, 闭运算半径 = 2;
+    int 字幕S下限 = 75; // 0 关闭字幕区域的独立处理
     int 光流开关 = 1, 静止阈值十倍 = 8;
-    int 头部色相上限 = 85, 头部饱和度下限 = 25, 头部亮度下限 = 10, 头部高度百分比 = 40;
+    int 头部H上限 = 85, 头部S下限 = 25, 头部V下限 = 10, 头部高度百分比 = 40;
     int 头部闭运算尺寸 = 9;
-    int 右眼色相上限 = 95, 右眼饱和度下限 = 12, 右眼亮度下限 = 3, 右眼凸包修补尺寸 = 25;
-    int 黑线亮度下限 = 80;
+    int 右眼H上限 = 95, 右眼S下限 = 12, 右眼V下限 = 3, 右眼凸包修补尺寸 = 25;
+    int 黑线V下限 = 80;
     int 地面梯度阈值 = 30, 主体种子百分比 = 90, 倒影种子百分比 = 95;
     cv::namedWindow("识别结果", cv::WINDOW_NORMAL);
     // cv::namedWindow("种子和边界", cv::WINDOW_NORMAL);
@@ -239,27 +239,27 @@ int main()
     // cv::resizeWindow("区域调参", 420, 300);
     cv::resizeWindow("识别结果", 700, 650);
     // cv::resizeWindow("种子和边界", 600, 600);
-    // cv::createTrackbar("主体饱和度下限", "识别结果", &主体饱和度下限, 255);
-    // cv::createTrackbar("主体亮度下限", "识别结果", &主体亮度下限, 255);
-    // cv::createTrackbar("字幕饱和度下限", "识别结果", &字幕饱和度下限, 255);
+    // cv::createTrackbar("主体S下限", "识别结果", &主体S下限, 255);
+    // cv::createTrackbar("主体V下限", "识别结果", &主体V下限, 255);
+    // cv::createTrackbar("字幕S下限", "识别结果", &字幕S下限, 255);
     // cv::createTrackbar("字幕光流", "识别结果", &光流开关, 1);
     // cv::createTrackbar("静止阈值十倍", "识别结果", &静止阈值十倍, 30);
     // cv::createTrackbar("闭运算半径", "识别结果", &闭运算半径, 8);
     // cv::createTrackbar("地面梯度阈值", "识别结果", &地面梯度阈值, 100);
     // cv::createTrackbar("主体种子百分比", "识别结果", &主体种子百分比, 99);
     // cv::createTrackbar("倒影种子百分比", "识别结果", &倒影种子百分比, 99);
-    // cv::createTrackbar("头部色相上限", "区域调参", &头部色相上限, 179);
-    // cv::createTrackbar("头部饱和度下限", "区域调参", &头部饱和度下限, 255);
-    // cv::createTrackbar("头部亮度下限", "区域调参", &头部亮度下限, 255);
+    // cv::createTrackbar("头部H上限", "区域调参", &头部H上限, 179);
+    // cv::createTrackbar("头部S下限", "区域调参", &头部S下限, 255);
+    // cv::createTrackbar("头部V下限", "区域调参", &头部V下限, 255);
     // cv::createTrackbar("头部高度百分比", "区域调参", &头部高度百分比, 65);
     // cv::createTrackbar("头部闭运算尺寸", "区域调参", &头部闭运算尺寸, 41);
     // cv::namedWindow("右眼", cv::WINDOW_NORMAL);
     // cv::resizeWindow("右眼", 420, 180);
-    // cv::createTrackbar("右眼色相上限", "右眼", &右眼色相上限, 179);
-    // cv::createTrackbar("右眼饱和度下限", "右眼", &右眼饱和度下限, 255);
-    // cv::createTrackbar("右眼亮度下限", "右眼", &右眼亮度下限, 255);
+    // cv::createTrackbar("右眼H上限", "右眼", &右眼H上限, 179);
+    // cv::createTrackbar("右眼S下限", "右眼", &右眼S下限, 255);
+    // cv::createTrackbar("右眼V下限", "右眼", &右眼V下限, 255);
     // cv::createTrackbar("右眼凸包修补尺寸", "右眼", &右眼凸包修补尺寸, 61);
-    // cv::createTrackbar("黑线亮度下限", "区域调参", &黑线亮度下限, 255);
+    // cv::createTrackbar("黑线V下限", "区域调参", &黑线V下限, 255);
 
     // 空格键暂停或继续，暂停期间也重新计算当前帧。
     cv::Mat 当前帧;
@@ -271,23 +271,23 @@ int main()
     while (true)
     {
         图像 = 当前帧.clone();
-        cv::cvtColor(图像, hsv, cv::COLOR_BGR2HSV);
+        cv::cvtColor(图像, HSV图, cv::COLOR_BGR2HSV);
         cv::inRange(
-            hsv,
-            cv::Scalar(0, 主体饱和度下限, 主体亮度下限),
+            HSV图,
+            cv::Scalar(0, 主体S下限, 主体V下限),
             cv::Scalar(45, 255, 255),
             掩码);
 
         // 字幕区域
-        if (字幕饱和度下限 > 0)
+        if (字幕S下限 > 0)
         {
             int 上边界 = int(图像.rows * 0.80);
             int 下边界 = int(图像.rows * 0.96);
             int 右边界 = int(图像.cols * 0.30);
             cv::Rect 字幕范围(0, 上边界, 右边界, 下边界 - 上边界);
             cv::Mat 字幕掩码;
-            cv::inRange(hsv(字幕范围),
-                        cv::Scalar(0, std::max(主体饱和度下限, 字幕饱和度下限), 主体亮度下限),
+            cv::inRange(HSV图(字幕范围),
+                        cv::Scalar(0, std::max(主体S下限, 字幕S下限), 主体V下限),
                         cv::Scalar(45, 255, 255), 字幕掩码);
             cv::Mat 字幕结构元素 = cv::getStructuringElement(
                 cv::MORPH_RECT, cv::Size(3, 15));
@@ -322,9 +322,9 @@ int main()
         int 地面线位置 = 搜索起始行 + 峰值坐标.y;
 
         // 头部和地面
-        分块修补(图像, hsv, 掩码, 头部色相上限, 头部饱和度下限, 头部亮度下限,
-                      头部高度百分比, 头部闭运算尺寸, 右眼色相上限, 右眼饱和度下限, 右眼亮度下限,
-                      右眼凸包修补尺寸, 黑线亮度下限, 地面梯度阈值, 地面线位置, 梯度峰值);
+        分块修补(图像, HSV图, 掩码, 头部H上限, 头部S下限, 头部V下限,
+                      头部高度百分比, 头部闭运算尺寸, 右眼H上限, 右眼S下限, 右眼V下限,
+                      右眼凸包修补尺寸, 黑线V下限, 地面梯度阈值, 地面线位置, 梯度峰值);
         // cv::imshow("区域调参", 掩码);
         // cv::imshow("右眼", 掩码);
 
@@ -361,7 +361,7 @@ int main()
             // 分水岭
             int 主体种子位置 = std::max(81, std::min(97, 主体种子百分比));
             int 倒影种子位置 = std::max(主体种子位置 + 1, 倒影种子百分比);
-            去除倒影(灰度图像, hsv, 掩码, 外接矩形, 调试图, 地面线位置, 梯度峰值,
+            去除倒影(灰度图像, HSV图, 掩码, 外接矩形, 调试图, 地面线位置, 梯度峰值,
                          地面梯度阈值, 主体种子位置, 倒影种子位置);
         }
 
